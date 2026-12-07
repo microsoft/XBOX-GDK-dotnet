@@ -94,7 +94,7 @@ The last two PlayFab groups import `PlayFabCore.dll`, so asking for either turns
 
 ### Support policy
 
-Only Microsoft-supported .NET LTS releases are targeted; the window moves as LTS releases ship and go EOL. `netstandard2.0` exists solely for MonoGame/Mono reach. This projection is Windows-only (no Linux/macOS), and the GDK edition is pinned at `260404`.
+Only Microsoft-supported .NET LTS releases are targeted; the window moves as LTS releases ship and go EOL. `netstandard2.0` exists solely for MonoGame/Mono reach. This projection is Windows-only (no Linux/macOS), and the GDK edition is pinned at `260404`. Each branch supports one GDK family: `main` supports the newest, and `release/<YYMM>` branches support older ones. See [GDK branches and support](docs/branching-and-gdk-support.md).
 
 
 ## Documentation
@@ -114,6 +114,7 @@ Reference:
 - [**API reference**](docs/api/) - every public type and member, generated from the XML doc comments, indexed by area
 - [**Repository layout**](docs/repository-layout.md) - where things live, and what is generated rather than authored
 - [**The pinned GDK edition**](docs/gdk-edition.md) - minimum version and the full re-pin procedure
+- [**GDK branches and support**](docs/branching-and-gdk-support.md) - which branch to use for your GDK, backports, versions and tags
 
 ## Additional Documentation
 

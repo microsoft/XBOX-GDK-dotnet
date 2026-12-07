@@ -20,6 +20,8 @@ Full documentation tree for the .NET projection of the Microsoft GDK.
 - [**Projection status**](status.md): which families are projected, which module each binds to,
   what is out of scope, and the current coverage numbers
 - [**The pinned GDK edition**](gdk-edition.md): minimum version and the full re-pin procedure
+- [**GDK branches and support**](branching-and-gdk-support.md): one GDK family per branch, how to
+  cut a release branch, backports, versions and tags
 
 ## Guides
 

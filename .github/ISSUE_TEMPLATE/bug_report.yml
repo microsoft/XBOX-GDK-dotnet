@@ -1,0 +1,67 @@
+name: Bug report
+description: Report a problem with GDK.Net.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not report security vulnerabilities here. See SECURITY.md.
+        Each branch supports one GDK family. See docs/branching-and-gdk-support.md.
+  - type: input
+    id: version
+    attributes:
+      label: GDK.Net version or branch
+      description: The package version (for example 2604.4.0), or the branch and commit that you built.
+      placeholder: 2604.4.0, or main at abc1234
+    validations:
+      required: true
+  - type: input
+    id: gdk-edition
+    attributes:
+      label: GDK edition
+      description: The installed Microsoft GDK edition.
+      placeholder: "260404"
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: .NET runtime
+      options:
+        - net8.0
+        - net10.0
+        - netstandard2.0 (MonoGame / Mono)
+    validations:
+      required: true
+  - type: dropdown
+    id: publish
+    attributes:
+      label: Publish mode
+      options:
+        - JIT
+        - NativeAOT
+    validations:
+      required: true
+  - type: dropdown
+    id: packaging
+    attributes:
+      label: Packaging
+      options:
+        - Packaged
+        - Unpackaged, with MicrosoftGame.config beside the executable
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What occurred, and what you expected. Include the exception and its HResult.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: The smallest code or steps that cause the problem.
+    validations:
+      required: true
