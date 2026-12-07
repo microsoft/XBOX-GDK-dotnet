@@ -1,11 +1,17 @@
 [CmdletBinding()]
 param(
     [string] $Root = $env:GameDKCoreLatest,
-    [switch] $RequirePinnedEdition
+    [switch] $RequirePinnedEdition,
+    # For out-of-process callers that decode the captured output as UTF-8.
+    [switch] $Utf8Output
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+
+if ($Utf8Output) {
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+}
 
 $metadataPath = Join-Path $PSScriptRoot '..\..\.github\gdk-version.json'
 $metadata = Get-Content -LiteralPath $metadataPath -Raw | ConvertFrom-Json

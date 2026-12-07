@@ -26,11 +26,11 @@ def require_gdk_root(root: str | None = None) -> str:
     command = [
         "pwsh", "-NoProfile", "-NonInteractive", "-File",
         os.path.join(REPO, "eng", "common", "Get-GdkRoot.ps1"),
-        "-RequirePinnedEdition",
+        "-RequirePinnedEdition", "-Utf8Output",
     ]
     if root is not None:
         command.extend(["-Root", root])
-    result = subprocess.run(command, capture_output=True, text=True)
+    result = subprocess.run(command, capture_output=True, encoding="utf-8")
     if result.returncode:
         sys.stderr.write(result.stderr)
         raise SystemExit(result.returncode)
