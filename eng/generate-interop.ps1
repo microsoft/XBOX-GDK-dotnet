@@ -73,11 +73,7 @@ function Resolve-MsvcIncludeDirectory {
     return Resolve-RequiredDirectory -Path (Join-Path $fallbackVersion 'include') -Name 'MSVC include directory'
 }
 
-if ([string]::IsNullOrWhiteSpace($env:GameDKCoreLatest)) {
-    throw 'GameDKCoreLatest is not set. Install the Microsoft GDK and ensure the edition root environment variable is available.'
-}
-
-$gdkRoot = Resolve-RequiredDirectory -Path $env:GameDKCoreLatest.TrimEnd('\') -Name 'GameDKCoreLatest'
+$gdkRoot = & (Join-Path $PSScriptRoot 'common\Get-GdkRoot.ps1') -RequirePinnedEdition
 $gdkInclude = Resolve-RequiredDirectory -Path (Join-Path $gdkRoot 'windows\include') -Name 'GDK windows include directory'
 
 $windowsSdkRoot = Resolve-RequiredDirectory -Path (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Include') -Name 'Windows SDK Include root'

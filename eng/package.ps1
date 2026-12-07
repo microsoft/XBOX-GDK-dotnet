@@ -52,6 +52,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+$gdkRoot = & (Join-Path $PSScriptRoot 'common\Get-GdkRoot.ps1')
 $repoRoot = Split-Path -Parent $PSScriptRoot
 
 # The assembly name doubles as the executable name MicrosoftGame.config declares, so both are
@@ -159,7 +160,7 @@ if ($Aot) {
 # It is NOT installed system-wide -- only XGameRuntime.dll is in System32, and that exports nothing
 # useful -- so it must be redistributed next to the game executable or the title fails to launch.
 $thunksArch = if ($RuntimeIdentifier -eq 'win-arm64') { 'arm64' } else { 'x64' }
-$thunks = Join-Path $env:GameDKCoreLatest "windows\bin\$thunksArch\xgameruntime.thunks.dll"
+$thunks = Join-Path $gdkRoot "windows\bin\$thunksArch\xgameruntime.thunks.dll"
 if (-not (Test-Path $thunks)) {
     throw "xgameruntime.thunks.dll was not found at '$thunks'. The package would build but could not launch."
 }

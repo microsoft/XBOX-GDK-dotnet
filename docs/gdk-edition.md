@@ -10,10 +10,10 @@ The supported runtime, architecture, engine and toolchain matrix is declared in
 restate it elsewhere, per `AGENTS.md` rule 7, any change to that matrix must update the README
 table in the same change.
 
-In summary: the GDK edition is both the minimum and the pinned version. There is no "minimum
-supported edition" range: the projection is generated from one edition's headers and validated
-against that edition's redistributables. An older GDK will be missing exports the projection binds;
-a newer one is untested until it is re-pinned by the procedure below.
+The pinned edition is the source for generated code and the tested runtime baseline. Generators
+require that exact edition. Runtime and packaging tools accept other updates in the same family,
+but that check does not prove that an untested update is compatible. Use the pinned edition for
+release validation.
 
 ## Where the edition actually comes from
 
@@ -47,11 +47,30 @@ omits half the surface:
   `windows\bin\x64` one (the stack `windows\include\playfab` describes), **not**
   `GRDK\ExtensionLibraries`. See the comment block at the top of `eng/generate-playfab.ps1`.
 
+### Edition checks
+
+`eng/common/Get-GdkRoot.ps1` reads `.github/gdk-version.json` and checks the edition folder name
+at the end of `%GameDKCoreLatest%`. For example, `C:\Program Files (x86)\Microsoft GDK\260404\`
+identifies edition `260404`. A path without a six-digit edition folder is rejected.
+
+- `generate-interop.ps1` and `generate-playfab.ps1` require the exact pinned edition. This keeps
+  generated output tied to the recorded headers and exports. Direct calls to the Python header
+  parser and error emitter use the same check and require PowerShell 7 (`pwsh`).
+- `api-coverage.ps1`, `package.ps1`, `run-local.ps1`, and `run-package-tests.ps1` require the branch
+  family. They do not generate committed bindings.
+- `eng/packaging/GdkRedist.targets` checks the same family before a build can copy native DLLs.
+  If `%GameDKCoreLatest%` is unset, the build keeps its existing missing-GDK message and succeeds.
+  If it is set to another family, the build fails even if the folder contains no DLLs.
+
+There is no switch to permit a different family. Use the matching branch as described in
+[GDK branches and support](branching-and-gdk-support.md). The pinned `260400` repro under
+`eng/repro/pfmp-uninitialize-hang` does not use this guard.
+
 ## Re-pinning to a new edition
 
 > Your shell's `%GameDKCoreLatest%` is inherited at process start. After installing a new GDK,
-> **open a new shell**, an existing one still points at the old edition and every generator will
-> silently reproduce the old surface.
+> **open a new shell**. An existing shell still points at the old edition. Generators reject it
+> after the branch pin changes.
 
 ### 1. Install the edition and confirm the root
 
@@ -59,6 +78,10 @@ omits half the surface:
 $env:GameDKCoreLatest
 Get-ChildItem "$env:GameDKCoreLatest\windows\include" | Select-Object -First 5
 ```
+
+Before you run a generator, update `family`, `edition`, and `displayName` in
+`.github/gdk-version.json` and `GdkEdition` / `VersionPrefix` in `Directory.Build.props`.
+If the family changes, first follow [Cut a release branch](branching-and-gdk-support.md#cut-a-release-branch).
 
 ### 2. Update the contract test *first*
 

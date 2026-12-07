@@ -30,11 +30,7 @@ Set-StrictMode -Version Latest
 $engPlayFab = Join-Path $PSScriptRoot 'playfab'
 $exportsPath = Join-Path $engPlayFab 'exports.json'
 
-if (-not $env:GameDKCoreLatest) {
-    throw 'GameDKCoreLatest is not set. Install the Microsoft GDK and open a GDK command prompt.'
-}
-
-$gdkRoot = $env:GameDKCoreLatest.TrimEnd('\')
+$gdkRoot = & (Join-Path $PSScriptRoot 'common\Get-GdkRoot.ps1') -RequirePinnedEdition
 
 # The GDK ships two PlayFab stacks that are *not* ABI compatible with each other:
 #

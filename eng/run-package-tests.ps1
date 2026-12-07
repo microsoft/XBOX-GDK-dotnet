@@ -69,6 +69,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+& (Join-Path $PSScriptRoot 'common\Get-GdkRoot.ps1') | Out-Null
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $packageRoot = Join-Path $repoRoot 'artifacts\package'
 $layoutDir = Join-Path $packageRoot 'layout'

@@ -24,7 +24,7 @@ def managed(name: str) -> str:
 
 def main() -> int:
     header = os.path.join(
-        os.environ["GameDKCoreLatest"], "windows", "include", "playfab", "core", "PFErrors.h")
+        pfmodel.require_gdk_root(), "windows", "include", "playfab", "core", "PFErrors.h")
     with open(header, "r", encoding="utf-8-sig") as handle:
         text = handle.read()
 

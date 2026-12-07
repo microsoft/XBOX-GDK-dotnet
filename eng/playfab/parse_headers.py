@@ -18,6 +18,8 @@ import os
 import re
 import sys
 
+import pfmodel
+
 # --------------------------------------------------------------------------------------------
 # Preprocessing
 # --------------------------------------------------------------------------------------------
@@ -539,11 +541,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--out", default=os.path.join(os.path.dirname(__file__), "model.json"))
     args = parser.parse_args(argv)
 
-    if not args.gdk:
-        print("GameDKCoreLatest is not set and --gdk was not supplied.", file=sys.stderr)
-        return 1
-
-    include_root = os.path.join(args.gdk, "windows", "include", "playfab")
+    gdk_root = pfmodel.require_gdk_root(args.gdk)
+    include_root = os.path.join(gdk_root, "windows", "include", "playfab")
     if not os.path.isdir(include_root):
         print(f"Not found: {include_root}", file=sys.stderr)
         return 1
