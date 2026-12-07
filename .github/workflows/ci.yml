@@ -9,6 +9,7 @@ on:
 
 jobs:
   build:
+    name: PR gates
     runs-on: windows-latest
 
     steps:
