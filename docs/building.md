@@ -25,6 +25,18 @@ deliberately and whose output is committed. Consequently `dotnet restore`, `dotn
 The GDK is only needed to **run**, because `xgameruntime.thunks.dll` and the XSAPI/PlayFab redist
 DLLs are copied next to the output by `eng/packaging/GdkRedist.targets` from `%GameDKCoreLatest%`.
 
+If `%GameDKCoreLatest%` is set, its final folder must be a six-digit edition in this branch's
+family. A different family stops the app build before native DLLs are copied. To build without
+an installed GDK, unset the variable in the current process:
+
+```powershell
+Remove-Item Env:GameDKCoreLatest -ErrorAction SilentlyContinue
+```
+
+Local run and packaging scripts require a GDK from the branch family. Binding generators require
+the exact pinned edition. See [Edition checks](gdk-edition.md#edition-checks) and
+[Choose a branch](branching-and-gdk-support.md#choose-a-branch).
+
 ## Build and test
 
 From the repository root:

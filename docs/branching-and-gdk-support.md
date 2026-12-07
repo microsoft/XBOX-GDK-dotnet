@@ -12,6 +12,11 @@ of a GDK edition. For example, edition `260404` is update 4 of the `2604` (April
   that update. See [The pinned GDK edition](gdk-edition.md).
 - Do not use a branch with a GDK from a different family.
 
+Tools that use an installed GDK reject a different family. Generators also require the exact
+pinned update. There is no override switch. If the error reports another family, select its
+matching `release/<YYMM>` branch, or `main` for the newest supported family. See
+[Edition checks](gdk-edition.md#edition-checks). Builds with no GDK installed still work.
+
 ## Live branches
 
 | Branch | GDK family | Pinned edition | End of support |

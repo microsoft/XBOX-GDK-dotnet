@@ -70,6 +70,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+& (Join-Path $PSScriptRoot 'common\Get-GdkRoot.ps1') | Out-Null
 $repoRoot = Split-Path -Parent $PSScriptRoot
 
 # The assembly name doubles as the executable name, so both are derived from one place.

@@ -65,7 +65,7 @@
     <GdkRedistArchitecture Condition="'$(GdkRedistArchitecture)' == '' and '$(Platform)' == 'ARM64'">arm64</GdkRedistArchitecture>
     <GdkRedistArchitecture Condition="'$(GdkRedistArchitecture)' == ''">x64</GdkRedistArchitecture>
 
-    <!-- %GameDKCoreLatest% is the pinned edition root and normally already ends in a separator,
+    <!-- %GameDKCoreLatest% is the installed edition root and normally already ends in a separator,
          but it is set by an installer rather than by this repo, so do not assume either way. -->
     <GdkCoreRoot Condition="'$(GameDKCoreLatest)' != ''">$([MSBuild]::EnsureTrailingSlash('$(GameDKCoreLatest)'))</GdkCoreRoot>
 
@@ -85,6 +85,21 @@
 
     <GdkPlayFabRedist Condition="'$(GdkCoreRoot)' != ''">$(GdkCoreRoot)windows\bin\$(GdkRedistArchitecture)\</GdkPlayFabRedist>
   </PropertyGroup>
+
+  <Target Name="ValidateGdkRedistFamily"
+          BeforeTargets="PrepareForBuild;GetCopyToOutputDirectoryItems;ComputeFilesToPublish"
+          Condition="'$(GameDKCoreLatest)' != ''">
+    <PropertyGroup>
+      <_GdkVersionMetadata>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\..\.github\gdk-version.json'))</_GdkVersionMetadata>
+      <_GdkBranchFamily>$([System.Text.RegularExpressions.Regex]::Match('$(_GdkVersionMetadata)', '&quot;family&quot;\s*:\s*&quot;([0-9]{4})&quot;').Groups[1].Value)</_GdkBranchFamily>
+      <_GdkInstalledEdition>$([System.IO.Path]::GetFileName($([System.Text.RegularExpressions.Regex]::Replace('$(GdkCoreRoot)', '[\\/]+$', ''))))</_GdkInstalledEdition>
+      <_GdkFamilyMatches>$([System.Text.RegularExpressions.Regex]::IsMatch('$(_GdkInstalledEdition)', '^$(_GdkBranchFamily)[0-9]{2}$'))</_GdkFamilyMatches>
+    </PropertyGroup>
+    <Error Condition="'$(_GdkBranchFamily)' == ''"
+           Text="Cannot read the branch GDK family from .github/gdk-version.json." />
+    <Error Condition="'$(_GdkFamilyMatches)' != 'True'"
+           Text="Installed GDK edition '$(_GdkInstalledEdition)' at '$(GdkCoreRoot)' does not match branch family '$(_GdkBranchFamily)'. See docs/branching-and-gdk-support.md. Use the matching release/&lt;YYMM&gt; branch for an older GDK family; main supports the newest family." />
+  </Target>
 
   <ItemGroup Condition="'$(GdkThunksPath)' != '' and Exists('$(GdkThunksPath)')">
     <None Include="$(GdkThunksPath)"

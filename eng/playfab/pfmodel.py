@@ -11,12 +11,31 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 INTEROP_DIR = os.path.join(REPO, "src", "GDK.Net", "Interop")
 PLAYFAB_DIR = os.path.join(REPO, "src", "GDK.Net", "PlayFab")
 MODELS_DIR = os.path.join(PLAYFAB_DIR, "Models")
+
+
+def require_gdk_root(root: str | None = None) -> str:
+    """Use the shared guard before reading installed headers."""
+    command = [
+        "pwsh", "-NoProfile", "-NonInteractive", "-File",
+        os.path.join(REPO, "eng", "common", "Get-GdkRoot.ps1"),
+        "-RequirePinnedEdition", "-Utf8Output",
+    ]
+    if root is not None:
+        command.extend(["-Root", root])
+    result = subprocess.run(command, capture_output=True, encoding="utf-8")
+    if result.returncode:
+        sys.stderr.write(result.stderr)
+        raise SystemExit(result.returncode)
+    return result.stdout.strip()
+
 
 # --------------------------------------------------------------------------------------------
 # Families

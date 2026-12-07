@@ -53,10 +53,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$gdkRoot = $env:GameDKCoreLatest
-if (-not $gdkRoot) {
-    throw 'GameDKCoreLatest is not set. Install the Microsoft GDK, or set it to the edition root (for example "C:\Program Files (x86)\Microsoft GDK\260404\").'
-}
+$gdkRoot = & (Join-Path $PSScriptRoot 'common\Get-GdkRoot.ps1')
 
 $dumpbin = Get-ChildItem -Path 'C:\Program Files\Microsoft Visual Studio' -Filter 'dumpbin.exe' -Recurse -ErrorAction SilentlyContinue |
     Where-Object FullName -Like '*Hostx64\x64*' |
