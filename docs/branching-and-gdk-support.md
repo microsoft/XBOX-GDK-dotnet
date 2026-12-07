@@ -16,7 +16,7 @@ of a GDK edition. For example, edition `260404` is update 4 of the `2604` (April
 
 | Branch | GDK family | Pinned edition | End of support |
 |---|---|---|---|
-| `main` | `2604` (April 2026) | `260404` | 18 months after the next family ships |
+| `main` | `2604` (April 2026) | `260404` | October 2027 |
 
 There are no release branches yet. The first one is `release/2604`. It is cut when `main` moves to
 a newer GDK family.
@@ -31,8 +31,9 @@ When a new GDK family is ready:
 4. Add the new branch to the table in [Live branches](#live-branches) on `main`.
 5. Update the version and `CHANGELOG.md` on both branches.
 
-Each GDK family has an 18-month support period, in line with the Microsoft GDK support lifecycle.
-Keep a branch after its end of support, but do not backport changes to it.
+The 18-month support period starts when the GDK family first ships, not when the next family ships.
+For example, the `2604` family first shipped in April 2026 and reaches end of support in October
+2027. Keep a branch after its end of support, but do not backport changes to it.
 
 ## Backport fixes
 
