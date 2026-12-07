@@ -25,6 +25,10 @@ Three things pin the edition **functionally**:
 | `eng/playfab/pfmodel.py` → `banner(tool, family, edition=...)` | The default edition stamped into every generated PlayFab/interop file banner. |
 | `%GameDKCoreLatest%` (machine environment) | The **edition root** the headers, import libraries and redistributable DLLs are read from. Set by the GDK installer; not stored in the repo. |
 
+`.github/gdk-version.json` records this branch's `family`, `edition`, and `displayName`.
+`Directory.Build.props` sets `VersionPrefix` to `<GDK YYMM>.<GDK update>.<project patch>`.
+`VersionMetadataTests` checks that the JSON and build properties agree.
+
 Everything else: roughly 200 files: carries the edition only as banner or prose text
 (`// GDK edition 260404`). Those are documentation, but they must still be swept so the repo does
 not claim two editions at once.
@@ -112,6 +116,10 @@ git grep -l '<old edition>'
 Update `Directory.Build.props`, `eng/playfab/pfmodel.py`, then every banner and prose reference.
 This is mechanical but large: the 260400 → 260404 move touched 196 files.
 
+In `Directory.Build.props`, set `GdkEdition` to the new edition and `VersionPrefix` to
+`<GDK YYMM>.<GDK update>.0`. Update `family`, `edition`, and `displayName` in
+`.github/gdk-version.json` in the same change.
+
 ### 6. Update the documentation that states the edition
 
 - `README.md`: the supported-versions tables and the status section (canonical).
@@ -119,6 +127,7 @@ This is mechanical but large: the 260400 → 260404 move touched 196 files.
 - `eng/README.md`: the "Known-good version" block.
 - `eng/unexported-apis.md`: both gap tables.
 - This page, if the procedure changed.
+- `CHANGELOG.md`: add an entry for the new package version.
 
 ### 7. Validate
 

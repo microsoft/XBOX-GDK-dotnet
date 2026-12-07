@@ -21,6 +21,11 @@ of a GDK edition. For example, edition `260404` is update 4 of the `2604` (April
 There are no release branches yet. The first one is `release/2604`. It is cut when `main` moves to
 a newer GDK family.
 
+Each branch records its `family`, `edition`, and `displayName` in
+[`.github/gdk-version.json`](../.github/gdk-version.json). The `main` branch owns
+[`.github/release-branches.json`](../.github/release-branches.json), an array of live release
+branch names. It is empty until the first release branch is cut.
+
 ## Cut a release branch
 
 When a new GDK family is ready:
@@ -28,7 +33,8 @@ When a new GDK family is ready:
 1. Create `release/<old YYMM>` from the last `main` commit before the GDK family changes.
 2. On that branch, keep the old family's pinned edition, its tests, and the required CI check.
 3. Re-pin `main` to the new family. Use the procedure in [The pinned GDK edition](gdk-edition.md).
-4. Add the new branch to the table in [Live branches](#live-branches) on `main`.
+4. On `main`, add the new branch to `.github/release-branches.json` and the table in
+   [Live branches](#live-branches). Remove it from the JSON list when support ends.
 5. Update the version and `CHANGELOG.md` on both branches.
 
 The 18-month support period starts when the GDK family first ships, not when the next family ships.
@@ -48,6 +54,10 @@ release branch, not copied from `main`. Run that branch's CI before you merge.
 
 Package versions use `<GDK YYMM>.<GDK update>.<project patch>`. Set the project patch to `0` when
 the GDK update changes. For example: `2604.4.0`, `2604.4.1`, then `2604.5.0`.
+
+Set `VersionPrefix` in `Directory.Build.props`. Its major number must match the JSON `family`,
+and its minor number must match the last two digits of the JSON `edition` as a number.
+Update the package version in the README supported-versions table in the same change.
 
 Tag each release as `v<version>`. Keep the existing `09-28-Initial-Release` tag unchanged. Record
 breaking changes in `CHANGELOG.md`.
