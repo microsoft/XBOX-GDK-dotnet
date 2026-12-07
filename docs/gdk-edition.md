@@ -7,7 +7,7 @@ means, what the minimum version is, and the exact procedure for moving to a new 
 
 The supported runtime, architecture, engine and toolchain matrix is declared in
 [`../README.md`](../README.md#supported-versions), which is the single canonical source. Do not
-restate it elsewhere, per `AGENTS.md` rule 6, any change to that matrix must update the README
+restate it elsewhere, per `AGENTS.md` rule 7, any change to that matrix must update the README
 table in the same change.
 
 In summary: the GDK edition is both the minimum and the pinned version. There is no "minimum
@@ -142,5 +142,7 @@ Leave it alone during a sweep.
 
 ## Related guides
 
+- [GDK branches and support](branching-and-gdk-support.md): when a re-pin moves to a new GDK
+  family, cut a `release/<YYMM>` branch first.
 - [Building](building.md): prerequisites and the build/test/package commands.
 - [Architecture](architecture.md): why the interop layer is checked in rather than generated at build time.

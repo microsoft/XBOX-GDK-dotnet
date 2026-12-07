@@ -64,6 +64,10 @@ toolchain matrix must update the tables in [`README.md`](README.md) in the same 
 **The GDK edition is pinned** to `260404`. See [`docs/gdk-edition.md`](docs/gdk-edition.md) for the
 re-pin procedure.
 
+**One GDK family per branch.** `main` supports the newest GDK family. `release/<YYMM>` branches
+support older ones. Open a fix against `main` first. After it merges, cherry-pick it to each live
+release branch. See [`docs/branching-and-gdk-support.md`](docs/branching-and-gdk-support.md).
+
 ## Testing is live
 
 CI builds, runs the unit tests, and verifies that NativeAOT compilation succeeds. It cannot validate

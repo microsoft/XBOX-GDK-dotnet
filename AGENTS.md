@@ -71,5 +71,8 @@ This is deliberate: it is what keeps `docs/api/` complete.
    The numeric HRESULT is always preserved for diagnostics.
 5. **Testing is live.** The pilot is validated in a packaged GDK app against a real sandbox; CI only
    builds and lints.
-6. **Supported versions are declared in `README.md`.** Any change to the supported runtime,
+6. **One GDK family per branch.** `main` supports the newest family; `release/<YYMM>` supports an
+   older one. Do not add code that selects between GDK editions. Fix on `main` first, then
+   cherry-pick to each live release branch. See `docs/branching-and-gdk-support.md`.
+7. **Supported versions are declared in `README.md`.** Any change to the supported runtime,
    architecture, engine, or toolchain matrix must update that table in the same change.

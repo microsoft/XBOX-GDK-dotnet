@@ -8,6 +8,8 @@ as a new Issue.
 
 When reporting a bug, it helps a great deal to include:
 
+- The **GDK.Net version or branch** you used. Each branch supports one GDK family; see
+  [GDK branches and support](docs/branching-and-gdk-support.md).
 - The **GDK edition** you built against (this repository pins `260404`).
 - The **target framework** (`net8.0`, `net10.0` or `netstandard2.0`) and whether the build was
   JIT or NativeAOT.
