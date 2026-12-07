@@ -1,4 +1,30 @@
-# GDK interop generation
+# GDK engineering tools
+
+## NuGet packaging
+
+Use `pack.ps1` for the library NuGet package, not `package.ps1`. The latter builds an MSIXVC
+title package and needs an installed GDK.
+
+```powershell
+pwsh eng/pack.ps1
+pwsh eng/pack.ps1 -Configuration Release -Version 2604.4.0-ci.123 -OutputDirectory artifacts\nuget -NoBuild
+pwsh eng/verify-package.ps1 -PackagePath artifacts\nuget\GDK.Net.2604.4.0-ci.123.nupkg `
+    -ExpectedVersion 2604.4.0-ci.123 -ReportPath artifacts\nuget\verification.json
+```
+
+`pack.ps1 [-Configuration Release] [-Version <string>] [-OutputDirectory <path>] [-NoBuild]`
+uses the repository version and `artifacts\nuget` by default. It sets
+`ContinuousIntegrationBuild=true` and prints the `.nupkg` and `.snupkg` paths after verification.
+`-NoBuild` needs existing artifacts for all three targets in the selected configuration.
+The version override then changes package metadata only, not the existing assemblies.
+
+`verify-package.ps1 -PackagePath <nupkg> [-ExpectedVersion <string>] [-ReportPath <json>]`
+checks the managed assets, metadata, pinned GDK edition and adjacent symbol package.
+It rejects native binaries. Neither script needs an installed GDK or a live sandbox.
+Both exit nonzero on errors. See [Building](../docs/building.md#the-nuget-package) for the full
+contract, JSON evidence format and offline tests. `packaging/GdkRedist.targets` remains source-only.
+
+## Interop generation
 
 This folder contains the checked-in tooling for generating the raw `GDK.Net.Interop` layer from the Microsoft GDK C/C++ headers. It does not hand-author or check in generated bindings.
 

@@ -119,27 +119,67 @@ cannot run on a hosted CI runner.
 
 ### The NuGet package
 
-`eng/package.ps1` builds the *game* package. The library itself is packed by the SDK:
+`eng/package.ps1` builds an MSIXVC *game* package. Use the separate NuGet scripts for the
+library. They require PowerShell 7 and .NET SDK 10.0.x, but no GDK or live sandbox:
 
 ```powershell
-dotnet pack src/GDK.Net/GDK.Net.csproj -c Release
+pwsh eng/pack.ps1
+pwsh eng/verify-package.ps1 -PackagePath artifacts\nuget\GDK.Net.2604.4.0.nupkg
 ```
 
-`GDK.Net` is the only packable project. Because `GenerateDocumentationFile` is on, the package
-carries `GDK.Net.xml` next to the assembly for all three targets, so consumers get the full
-IntelliSense text. If you change the packaging, verify the XML survives: the documentation is
-only worth writing if it reaches the consumer:
+The public script contracts are:
+
+```text
+eng/pack.ps1 [-Configuration Release] [-Version <string>] [-OutputDirectory <path>] [-NoBuild]
+eng/verify-package.ps1 -PackagePath <nupkg> [-ExpectedVersion <string>] [-ReportPath <json>]
+```
+
+`pack.ps1` packs only `src/GDK.Net/GDK.Net.csproj`. The default version comes from the
+repository MSBuild metadata. The default output is `artifacts\nuget` under the repository root.
+Other relative paths use the caller's current directory. The script sets
+`ContinuousIntegrationBuild=true`, checks the new packages, and prints the two final output paths:
+`GDK.Net.<version>.nupkg` and `GDK.Net.<version>.snupkg`. A command error, a missing output, or
+a failed package check stops the script with a nonzero exit code.
+
+For CI, first build all three library targets in Release. Then pack the existing artifacts
+with a CI version:
 
 ```powershell
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-$nupkg = Get-Item src/GDK.Net/bin/Release/GDK.Net.*.nupkg | Select-Object -First 1
-$zip = [IO.Compression.ZipFile]::OpenRead($nupkg.FullName)
-$zip.Entries | Where-Object FullName -like 'lib/*' | Select-Object FullName, Length
-$zip.Dispose()
+dotnet build src\GDK.Net\GDK.Net.csproj -c Release -p:ContinuousIntegrationBuild=true
+pwsh eng/pack.ps1 -NoBuild -Version 2604.4.0-ci.123 -OutputDirectory artifacts\nuget
+pwsh eng/verify-package.ps1 -PackagePath artifacts\nuget\GDK.Net.2604.4.0-ci.123.nupkg `
+    -ExpectedVersion 2604.4.0-ci.123 -ReportPath artifacts\nuget\verification.json
 ```
 
-Expect six entries: a `GDK.Net.dll` and a `GDK.Net.xml` under each of `lib/net8.0`, `lib/net10.0`
-and `lib/netstandard2.0`.
+`-NoBuild` does not restore or compile. With this switch, `-Version` changes the package
+version only. Assembly versions and Source Link data remain those of the prior build. Build
+from the same source revision before packing. Without `-NoBuild`, `-Version` also applies to
+the build.
+
+`verify-package.ps1` checks the package ID and version, a nonempty managed `GDK.Net.dll` and
+XML documentation under each of `lib/net8.0`, `lib/net10.0` and `lib/netstandard2.0`, the MIT
+license expression, the included README, and the public git repository URL and commit SHA.
+It reads the pinned `GdkEdition` from each assembly without loading or running it.
+The adjacent `.snupkg` must have the same ID and version and a matching portable PDB for each
+target. The verifier compares each PDB ID with the assembly's debug directory.
+Native libraries, GDK binaries, and extra DLLs are not allowed in either archive.
+The required managed DLLs are allowed.
+
+`eng/packaging/GdkRedist.targets` is **source-only**: it does not ship in this NuGet package.
+The scripts do not copy installed GDK binaries. Titles must supply separately licensed native
+runtime files. The MSIXVC title scripts remain separate and still require an installed GDK.
+
+The verifier exits nonzero with an error on failure. `-ReportPath` writes UTF-8 JSON on success
+or package-check failure. Report schema version 1 includes `success`, `errors`, `packagePath`,
+`symbolPackagePath`, `packageId`, `version`, `gdkEdition`, `targetFrameworks`, and
+`gdkRedistTargetsIncluded`. An unavailable field is `null`. A report write error also stops the
+script. The report is pipeline evidence, not a package signature or a live-runtime test.
+
+Run the offline fixtures and real pack/verify entry-point tests with:
+
+```powershell
+dotnet test tests\GDK.Net.Tests\GDK.Net.Tests.csproj -c Release --filter FullyQualifiedName~NuGetPackageTests
+```
 
 ### Packaged test tiers
 
