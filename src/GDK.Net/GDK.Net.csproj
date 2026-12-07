@@ -6,6 +6,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <PackageId>GDK.Net</PackageId>
     <Description>Idiomatic .NET projection of the Microsoft GDK flat C API.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
 
     <!--
       Ships XML docs beside the assembly, so consumers get IntelliSense on the projected surface,
@@ -76,6 +77,7 @@
   </Target>
 
   <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
     <InternalsVisibleTo Include="GDK.Net.Tests" />
   </ItemGroup>
 </Project>

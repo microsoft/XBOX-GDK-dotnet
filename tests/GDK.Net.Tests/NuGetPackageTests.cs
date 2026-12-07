@@ -1,0 +1,270 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Tasks;
+using System.Xml.Linq;
+using Xunit;
+
+namespace GDK.Net.Tests;
+
+public sealed class NuGetPackageTests : IDisposable
+{
+    private readonly string _directory = Path.Combine(Path.GetTempPath(), "GdkNetPackageTests-" + Guid.NewGuid().ToString("N"));
+    private static readonly string[] Frameworks = ["net8.0", "net10.0", "netstandard2.0"];
+    private const string FixtureVersion = "2604.4.0-ci.123";
+
+    public NuGetPackageTests() => Directory.CreateDirectory(_directory);
+
+    [Fact]
+    public async Task ValidOfflineFixtureProducesEvidence()
+    {
+        string package = CreateFixture();
+        string report = Path.Combine(_directory, "evidence", "report.json");
+        var result = await RunScript("verify-package.ps1", "-PackagePath", package,
+            "-ExpectedVersion", FixtureVersion, "-ReportPath", report);
+        Assert.True(result.ExitCode == 0, result.Output);
+        using JsonDocument json = JsonDocument.Parse(File.ReadAllText(report));
+        Assert.True(json.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal("GDK.Net", json.RootElement.GetProperty("packageId").GetString());
+        Assert.Equal(FixtureVersion, json.RootElement.GetProperty("version").GetString());
+        Assert.False(json.RootElement.GetProperty("gdkRedistTargetsIncluded").GetBoolean());
+        Assert.Equal(3, json.RootElement.GetProperty("targetFrameworks").GetArrayLength());
+    }
+
+    [Theory]
+    [InlineData("version", "Expected version")]
+    [InlineData("id", "Expected package ID")]
+    [InlineData("dll", "lib/net8.0/GDK.Net.dll")]
+    [InlineData("xml", "lib/net10.0/GDK.Net.xml")]
+    [InlineData("wrong-xml", "XML documentation for GDK.Net")]
+    [InlineData("symbols", "Missing matching symbol package")]
+    [InlineData("pdb", "lib/netstandard2.0/GDK.Net.pdb")]
+    [InlineData("bad-pdb", "portable PDB")]
+    [InlineData("wrong-pdb", "does not match the managed assembly")]
+    [InlineData("symbol-version", "Symbol package ID/version")]
+    [InlineData("license", "MIT license")]
+    [InlineData("readme", "README.md")]
+    [InlineData("repository", "repository URL")]
+    [InlineData("edition", "GdkEdition")]
+    [InlineData("native-masquerade", "managed IL assembly")]
+    [InlineData("native", "other.dll")]
+    [InlineData("gdk", "xgameruntime.thunks.dll")]
+    [InlineData("playfab", "Party.dll")]
+    [InlineData("native-folder", "runtimes/win-x64/native/data.bin")]
+    [InlineData("redist-targets", "GdkRedist.targets")]
+    [InlineData("symbol-native", "PlayFabCore.dll")]
+    [InlineData("duplicate", "Duplicate package entry")]
+    public async Task InvalidOfflineFixtureFailsWithEvidence(string defect, string expectedError)
+    {
+        string package = CreateFixture(defect);
+        string report = Path.Combine(_directory, "failure.json");
+        var result = await RunScript("verify-package.ps1", "-PackagePath", package,
+            "-ExpectedVersion", FixtureVersion, "-ReportPath", report);
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains(expectedError, result.Output, StringComparison.OrdinalIgnoreCase);
+        using JsonDocument json = JsonDocument.Parse(File.ReadAllText(report));
+        Assert.False(json.RootElement.GetProperty("success").GetBoolean());
+        Assert.NotEmpty(json.RootElement.GetProperty("errors").EnumerateArray());
+        Assert.Equal(defect == "redist-targets", json.RootElement.GetProperty("gdkRedistTargetsIncluded").GetBoolean());
+    }
+
+    [Fact]
+    public async Task MissingPackageFailsWithEvidence()
+    {
+        string report = Path.Combine(_directory, "missing.json");
+        var result = await RunScript("verify-package.ps1", "-PackagePath",
+            Path.Combine(_directory, "missing.nupkg"), "-ReportPath", report);
+        Assert.NotEqual(0, result.ExitCode);
+        using JsonDocument json = JsonDocument.Parse(File.ReadAllText(report));
+        Assert.False(json.RootElement.GetProperty("success").GetBoolean());
+    }
+
+    [Fact]
+    public async Task PackAndVerifyRealPackageThenOverrideCiVersionWithoutBuild()
+    {
+        string output = Path.Combine(_directory, "real packages");
+        var pack = await RunScript("pack.ps1", "-OutputDirectory", output);
+        Assert.True(pack.ExitCode == 0, pack.Output);
+        string version = XDocument.Load(Path.Combine(RepositoryRoot(), "Directory.Build.props"))
+            .Descendants("VersionPrefix").Single().Value;
+        string package = Path.Combine(output, $"GDK.Net.{version}.nupkg");
+        Assert.True(File.Exists(package), pack.Output);
+        Assert.True(File.Exists(Path.ChangeExtension(package, ".snupkg")), pack.Output);
+        var verify = await RunScript("verify-package.ps1", "-PackagePath", package, "-ExpectedVersion", version);
+        Assert.True(verify.ExitCode == 0, verify.Output);
+        using (ZipArchive archive = ZipFile.OpenRead(package))
+        {
+            Assert.DoesNotContain(archive.Entries, entry => entry.FullName.EndsWith("GdkRedist.targets", StringComparison.OrdinalIgnoreCase));
+        }
+
+        string[] buildFiles = Frameworks.SelectMany(tfm => new[] { "GDK.Net.dll", "GDK.Net.pdb" }
+            .Select(name => Path.Combine(RepositoryRoot(), "src", "GDK.Net", "bin", "Release", tfm, name))).ToArray();
+        DateTime[] writeTimes = buildFiles.Select(File.GetLastWriteTimeUtc).ToArray();
+        byte[][] contents = buildFiles.Select(File.ReadAllBytes).ToArray();
+        var ciPack = await RunScript("pack.ps1", "-Configuration", "Release",
+            "-Version", FixtureVersion, "-OutputDirectory", output, "-NoBuild");
+        Assert.True(ciPack.ExitCode == 0, ciPack.Output);
+        string ciPackage = Path.Combine(output, $"GDK.Net.{FixtureVersion}.nupkg");
+        Assert.True(File.Exists(ciPackage), ciPack.Output);
+        Assert.True(File.Exists(Path.ChangeExtension(ciPackage, ".snupkg")), ciPack.Output);
+        var ciVerify = await RunScript("verify-package.ps1", "-PackagePath", ciPackage, "-ExpectedVersion", FixtureVersion);
+        Assert.True(ciVerify.ExitCode == 0, ciVerify.Output);
+        for (int i = 0; i < buildFiles.Length; i++)
+        {
+            Assert.Equal(writeTimes[i], File.GetLastWriteTimeUtc(buildFiles[i]));
+            Assert.Equal(contents[i], File.ReadAllBytes(buildFiles[i]));
+        }
+    }
+
+    [Fact]
+    public async Task PackFailsWhenNoBuildConfigurationHasNoArtifacts()
+    {
+        var result = await RunScript("pack.ps1", "-Configuration", "Missing-" + Guid.NewGuid().ToString("N"),
+            "-OutputDirectory", _directory, "-NoBuild");
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains("dotnet pack failed", result.Output);
+        Assert.Empty(Directory.GetFiles(_directory, "*.nupkg"));
+        Assert.Empty(Directory.GetDirectories(_directory, ".pack-*"));
+    }
+
+    private string CreateFixture(string? defect = null)
+    {
+        string package = Path.Combine(_directory, $"GDK.Net.{FixtureVersion}.nupkg");
+        string symbols = Path.ChangeExtension(package, ".snupkg");
+        byte[] assembly = File.ReadAllBytes(typeof(GameRuntime).Assembly.Location);
+        byte[] pdb = File.ReadAllBytes(Path.ChangeExtension(typeof(GameRuntime).Assembly.Location, ".pdb"));
+        using (ZipArchive archive = ZipFile.Open(package, ZipArchiveMode.Create))
+        {
+            AddText(archive, "GDK.Net.nuspec", Nuspec(
+                defect == "version" ? "2604.4.0" : FixtureVersion, defect));
+            if (defect != "readme") AddText(archive, "README.md", "# GDK.Net");
+            foreach (string tfm in Frameworks)
+            {
+                if (defect != "dll" || tfm != "net8.0")
+                {
+                    byte[] bytes = defect == "native-masquerade" ? NativePe() : assembly;
+                    if (defect == "edition")
+                    {
+                        bytes = Encoding.Latin1.GetBytes(Encoding.Latin1.GetString(assembly)
+                            .Replace(ReadEdition(), "999999", StringComparison.Ordinal));
+                    }
+                    AddBytes(archive, $"lib/{tfm}/GDK.Net.dll", bytes);
+                }
+                if (defect != "xml" || tfm != "net10.0")
+                    AddText(archive, $"lib/{tfm}/GDK.Net.xml", defect == "wrong-xml" ? "<other/>" :
+                        "<doc><assembly><name>GDK.Net</name></assembly></doc>");
+            }
+            if (defect == "native") AddBytes(archive, "lib/net8.0/other.dll", [1]);
+            if (defect == "gdk") AddBytes(archive, "xgameruntime.thunks.dll", [1]);
+            if (defect == "playfab") AddBytes(archive, "tools/Party.dll", [1]);
+            if (defect == "native-folder") AddBytes(archive, "runtimes/win-x64/native/data.bin", [1]);
+            if (defect == "redist-targets") AddText(archive, "build/GdkRedist.targets", "<Project/>");
+            if (defect == "duplicate") AddBytes(archive, "lib/net8.0/GDK.Net.dll", assembly);
+        }
+        if (defect != "symbols")
+        {
+            using ZipArchive archive = ZipFile.Open(symbols, ZipArchiveMode.Create);
+            AddText(archive, "GDK.Net.nuspec", Nuspec(defect == "symbol-version" ? "2604.4.0" : FixtureVersion));
+            foreach (string tfm in Frameworks)
+            {
+                if (defect != "pdb" || tfm != "netstandard2.0")
+                {
+                    byte[] bytes = defect == "bad-pdb" ? [1] : pdb;
+                    if (defect == "wrong-pdb")
+                        bytes = File.ReadAllBytes(Path.ChangeExtension(typeof(NuGetPackageTests).Assembly.Location, ".pdb"));
+                    AddBytes(archive, $"lib/{tfm}/GDK.Net.pdb", bytes);
+                }
+            }
+            if (defect == "symbol-native") AddBytes(archive, "PlayFabCore.dll", [1]);
+        }
+        return package;
+    }
+
+    private static byte[] NativePe()
+    {
+        // A PE image without a CLR header must fail even at the required managed DLL path.
+        byte[] image = File.ReadAllBytes(typeof(GameRuntime).Assembly.Location);
+        int peOffset = BitConverter.ToInt32(image, 0x3c);
+        int optionalHeader = peOffset + 24;
+        int directories = optionalHeader + (BitConverter.ToUInt16(image, optionalHeader) == 0x20b ? 112 : 96);
+        Array.Clear(image, directories + 14 * 8, 8);
+        return image;
+    }
+
+    private static string Nuspec(string version, string? defect = null) =>
+        new XElement("package", new XElement("metadata",
+            new XElement("id", defect == "id" ? "Other" : "GDK.Net"),
+            new XElement("version", version),
+            new XElement("license", new XAttribute("type", "expression"), defect == "license" ? "Other" : "MIT"),
+            new XElement("readme", "README.md"),
+            new XElement("repository", new XAttribute("type", "git"),
+                new XAttribute("url", defect == "repository" ? "https://example.com/other" : "https://github.com/microsoft/XBOX-GDK-dotnet"),
+                new XAttribute("commit", new string('a', 40))))).ToString();
+
+    private static string ReadEdition()
+    {
+        using JsonDocument metadata = JsonDocument.Parse(File.ReadAllText(
+            Path.Combine(RepositoryRoot(), ".github", "gdk-version.json")));
+        return metadata.RootElement.GetProperty("edition").GetString()!;
+    }
+
+    private static void AddText(ZipArchive archive, string name, string text) =>
+        AddBytes(archive, name, Encoding.UTF8.GetBytes(text));
+
+    private static void AddBytes(ZipArchive archive, string name, byte[] bytes)
+    {
+        using Stream stream = archive.CreateEntry(name).Open();
+        stream.Write(bytes);
+    }
+
+    private static async Task<(int ExitCode, string Output)> RunScript(string script, params string[] arguments)
+    {
+        var start = new ProcessStartInfo("pwsh")
+        {
+            WorkingDirectory = RepositoryRoot(),
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        foreach (string argument in new[] { "-NoLogo", "-NoProfile", "-File", Path.Combine(RepositoryRoot(), "eng", script) }.Concat(arguments))
+            start.ArgumentList.Add(argument);
+        start.Environment.Remove("GameDKCoreLatest");
+        start.Environment["MSBUILDDISABLENODEREUSE"] = "1";
+        start.Environment["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0";
+        start.Environment["UseSharedCompilation"] = "false";
+        using Process process = Process.Start(start)!;
+        Task<string> stdout = process.StandardOutput.ReadToEndAsync();
+        Task<string> stderr = process.StandardError.ReadToEndAsync();
+        using var timeout = new System.Threading.CancellationTokenSource(TimeSpan.FromMinutes(4));
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+            await Task.WhenAll(stdout, stderr).WaitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync();
+            }
+            throw new TimeoutException($"{script} did not finish and close its output streams in four minutes.");
+        }
+        return (process.ExitCode, await stdout + Environment.NewLine + await stderr);
+    }
+
+    private static string RepositoryRoot()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "GDK.Net.slnx")))
+            root = root.Parent;
+        return root?.FullName ?? throw new DirectoryNotFoundException("Cannot find GDK.Net.slnx.");
+    }
+
+    public void Dispose() => Directory.Delete(_directory, recursive: true);
+}
