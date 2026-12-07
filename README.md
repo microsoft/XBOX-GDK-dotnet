@@ -78,11 +78,11 @@ The last two PlayFab groups import `PlayFabCore.dll`, so asking for either turns
 
 ### Table A: Supported runtimes
 
-| Runtime / version | Tier | Architectures (RIDs) | GDK edition | Build toolchain | Status |
-|---|---|---|---|---|---|
-| `net8.0` | LTS, Primary tier | `win-x64` (primary), `win-arm64` | `260404` | .NET SDK 10.0.x (verified locally: 10.0.302; 9.0.316 also present), MSVC v143+ / Windows SDK, ClangSharp for binding generation | Supported |
-| `net10.0` | LTS, Primary tier | `win-x64` (primary), `win-arm64` | `260404` | .NET SDK 10.0.x (verified locally: 10.0.302; 9.0.316 also present), MSVC v143+ / Windows SDK, ClangSharp for binding generation | Supported |
-| `netstandard2.0` | Compatibility tier (MonoGame / Mono / broad reach) | `win-x64` (primary), `win-arm64` | `260404` | .NET SDK 10.0.x (verified locally: 10.0.302; 9.0.316 also present), MSVC v143+ / Windows SDK, ClangSharp for binding generation | Supported |
+| Runtime / version | Tier | Architectures (RIDs) | GDK family / edition | Package version | Build toolchain | Status |
+|---|---|---|---|---|---|---|
+| `net8.0` | LTS, Primary tier | `win-x64` (primary), `win-arm64` | `2604` / `260404` | `2604.4.0` | .NET SDK 10.0.x (verified locally: 10.0.302; 9.0.316 also present), MSVC v143+ / Windows SDK, ClangSharp for binding generation | Supported |
+| `net10.0` | LTS, Primary tier | `win-x64` (primary), `win-arm64` | `2604` / `260404` | `2604.4.0` | .NET SDK 10.0.x (verified locally: 10.0.302; 9.0.316 also present), MSVC v143+ / Windows SDK, ClangSharp for binding generation | Supported |
+| `netstandard2.0` | Compatibility tier (MonoGame / Mono / broad reach) | `win-x64` (primary), `win-arm64` | `2604` / `260404` | `2604.4.0` | .NET SDK 10.0.x (verified locally: 10.0.302; 9.0.316 also present), MSVC v143+ / Windows SDK, ClangSharp for binding generation | Supported |
 
 ### Table B: Supported engines / frameworks
 
