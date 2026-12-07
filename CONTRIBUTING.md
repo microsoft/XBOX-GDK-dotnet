@@ -66,7 +66,11 @@ re-pin procedure.
 
 **One GDK family per branch.** `main` supports the newest GDK family. `release/<YYMM>` branches
 support older ones. Open a fix against `main` first. After it merges, cherry-pick it to each live
-release branch. See [`docs/branching-and-gdk-support.md`](docs/branching-and-gdk-support.md).
+release branch. Use `pwsh eng/backport.ps1 -PullRequest <number>` to open these PRs. The script
+uses the live branch list in `.github/release-branches.json` and a separate worktree. It stops
+on a conflict and keeps the worktree for recovery. An empty list makes no changes. See
+[`docs/branching-and-gdk-support.md`](docs/branching-and-gdk-support.md#backport-fixes) for
+requirements, repeat runs, and recovery.
 
 ## Testing is live
 

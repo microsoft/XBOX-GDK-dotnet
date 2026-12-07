@@ -51,12 +51,66 @@ For example, the `2604` family first shipped in April 2026 and reaches end of su
 
 ## Backport fixes
 
-Make and review a fix on `main` first. Then cherry-pick it to each live release branch. Backport bug
-fixes, and features that the older GDK supports. Do not backport a feature that needs a newer GDK.
+Make and review a fix on `main` first. After merge, use PowerShell 7, Git, and an authenticated
+GitHub CLI (`gh`) with push access to this repository:
 
-Resolve cherry-pick conflicts on the release branch. Do not assume that a change applies without
-edits. Generated files (the PlayFab projection and [`api/`](api/)) must be generated again on the
-release branch, not copied from `main`. Run that branch's CI before you merge.
+```powershell
+pwsh eng/backport.ps1 -PullRequest 123
+```
+
+The script reads `.github/release-branches.json` from your checkout. Use a current copy from
+`main`. If the list is empty, the script reports that there are no live release branches. It
+does not call Git or GitHub, or change files.
+
+The source PR must be merged into this repository's `main` branch. The script checks the source
+history for merge, squash, and rebase merges. It keeps the source commit IDs in each backport
+commit (`git cherry-pick -x`). If it cannot identify the merge safely, it stops.
+
+For each live branch, the script creates `backport/pr-<number>-to-release-<YYMM>` and opens a PR
+against `release/<YYMM>`. It does not push to a release branch. It uses a separate, detached
+temporary worktree. Your current branch, index, changed files, and untracked files stay intact.
+On success, it removes that worktree.
+
+On a repeat run, the script reports existing open or merged backport PRs and does not create
+duplicates. A closed, unmerged PR causes an error: inspect or reopen it before you retry. If a
+push succeeded but PR creation failed, a repeat run can use the remote branch after it checks
+the source commit IDs and patches. If that check fails, inspect the branch and finish manually.
+The script does not replace an existing remote branch.
+
+### Recover from an error
+
+The script stops at the first error. It does not process later release branches. If it has
+created a worktree, it prints its path and keeps it for recovery. Earlier pushes and PRs stay
+in place. Inspect the worktree before you run the script again:
+
+```powershell
+git -C "<printed worktree path>" status
+```
+
+For a conflict, edit the files in that worktree, stage the changes, and use
+`git -C "<printed worktree path>" cherry-pick --continue`. For a rebase merge, the script prints
+the source commits in order. Apply each remaining commit with `cherry-pick -x` after you finish
+the current commit. Review the log to avoid applying a commit twice.
+
+To finish manually, push `HEAD` from that worktree to the printed backport branch. Do not push
+to the release branch. Use `gh pr create --repo microsoft/XBOX-GDK-dotnet --base release/<YYMM>
+--head <backport branch>` to open the PR. Include the source PR link and merge commit ID in its
+body, in this form, so that later runs can identify it:
+
+```text
+Backport of https://github.com/microsoft/XBOX-GDK-dotnet/pull/123
+Source merge: <full source merge commit SHA>
+```
+
+To abandon an active cherry-pick, use `git -C "<printed worktree path>" cherry-pick --abort`.
+Before cleanup, keep any work that you need on a named branch or push it. Then remove only
+that worktree with `git worktree remove "<printed worktree path>"`. Do not use `--force` to
+discard unresolved changes.
+
+Backport bug fixes, and features that the older GDK supports. Do not backport a feature that
+needs a newer GDK. Do not assume that a change applies without edits. Generate the PlayFab
+projection and [`api/`](api/) again on the release branch; do not copy them from `main`.
+Review each backport and run that branch's CI before merge.
 
 ## Versions and tags
 
