@@ -5,6 +5,11 @@
     Uses the repository version unless -Version is set. Relative output paths use the current
     directory. -NoBuild uses existing artifacts for the selected configuration without restore
     or compilation. A version override then changes package metadata, not the existing assemblies.
+
+    -Telemetry and -TelemetryUpload set the GdkNetTelemetry and GdkNetTelemetryUpload MSBuild
+    properties; -XboxTelemetryDir sets GdkNetXboxTelemetryDir. The script reads the evaluated
+    GdkNetTelemetry value back, so an environment variable also works, and verifies the package in
+    the matching telemetry mode. See docs/initialization-telemetry.md.
 #>
 [CmdletBinding()]
 param(
@@ -14,7 +19,11 @@ param(
     [string] $Version,
     [ValidateNotNullOrEmpty()]
     [string] $OutputDirectory = (Join-Path $PSScriptRoot '..\artifacts\nuget'),
-    [switch] $NoBuild
+    [switch] $NoBuild,
+    [switch] $Telemetry,
+    [switch] $TelemetryUpload,
+    [ValidateNotNullOrEmpty()]
+    [string] $XboxTelemetryDir
 )
 
 Set-StrictMode -Version Latest
@@ -26,6 +35,15 @@ $properties = @("-p:Configuration=$Configuration", '-p:ContinuousIntegrationBuil
 if ($Version) {
     $properties += "-p:Version=$Version"
 }
+if ($Telemetry) {
+    $properties += '-p:GdkNetTelemetry=true'
+}
+if ($TelemetryUpload) {
+    $properties += '-p:GdkNetTelemetryUpload=true'
+}
+if ($XboxTelemetryDir) {
+    $properties += "-p:GdkNetXboxTelemetryDir=$([IO.Path]::GetFullPath($XboxTelemetryDir))"
+}
 
 $packageVersion = & dotnet msbuild $project -nologo -getProperty:PackageVersion @properties
 if ($LASTEXITCODE -ne 0) {
@@ -35,6 +53,12 @@ $packageVersion = ($packageVersion -join "`n").Trim()
 if ($packageVersion -cnotmatch '^\d+\.\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') {
     throw "Invalid evaluated PackageVersion '$packageVersion'. Set -Version to a NuGet version."
 }
+
+$telemetryEnabled = & dotnet msbuild $project -nologo -getProperty:GdkNetTelemetry @properties
+if ($LASTEXITCODE -ne 0) {
+    throw "Cannot read GdkNetTelemetry from '$project' (dotnet exit code $LASTEXITCODE)."
+}
+$telemetryMode = if (($telemetryEnabled -join "`n").Trim() -eq 'true') { 'upload' } else { 'off' }
 
 $arguments = @('pack', $project, '--configuration', $Configuration, '--output', $output) + $properties
 if ($NoBuild) {
@@ -60,7 +84,8 @@ try {
     if (-not (Test-Path -LiteralPath $symbols -PathType Leaf)) {
         throw "Missing symbol package '$symbols'. Build with portable PDBs and IncludeSymbols=true."
     }
-    & (Join-Path $PSScriptRoot 'verify-package.ps1') -PackagePath $package.FullName -ExpectedVersion $packageVersion
+    & (Join-Path $PSScriptRoot 'verify-package.ps1') -PackagePath $package.FullName -ExpectedVersion $packageVersion `
+        -TelemetryMode $telemetryMode
     foreach ($path in @($package.FullName, $symbols)) {
         $destination = Join-Path $output ([IO.Path]::GetFileName($path))
         Move-Item -LiteralPath $path -Destination $destination -Force

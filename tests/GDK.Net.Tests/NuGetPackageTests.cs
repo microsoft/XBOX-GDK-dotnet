@@ -16,6 +16,8 @@ public sealed class NuGetPackageTests : IDisposable
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "GdkNetPackageTests-" + Guid.NewGuid().ToString("N"));
     private static readonly string[] Frameworks = ["net8.0", "net10.0", "netstandard2.0"];
     private const string FixtureVersion = "2604.4.0-ci.123";
+    private static readonly string[] TelemetryFiles =
+        ["Microsoft.Xbox.Telemetry.dll", "msvcp140_app.dll", "vcruntime140_app.dll", "vcruntime140_1_app.dll"];
 
     public NuGetPackageTests() => Directory.CreateDirectory(_directory);
 
@@ -33,6 +35,67 @@ public sealed class NuGetPackageTests : IDisposable
         Assert.Equal(FixtureVersion, json.RootElement.GetProperty("version").GetString());
         Assert.False(json.RootElement.GetProperty("gdkRedistTargetsIncluded").GetBoolean());
         Assert.Equal(3, json.RootElement.GetProperty("targetFrameworks").GetArrayLength());
+        Assert.Equal("off", json.RootElement.GetProperty("telemetryMode").GetString());
+    }
+
+    [Fact]
+    public async Task UploadModeAcceptsTelemetryClientFiles()
+    {
+        string package = CreateFixture("telemetry");
+        string report = Path.Combine(_directory, "upload.json");
+        var result = await RunScript("verify-package.ps1", "-PackagePath", package,
+            "-ExpectedVersion", FixtureVersion, "-ReportPath", report, "-TelemetryMode", "upload");
+        Assert.True(result.ExitCode == 0, result.Output);
+        using JsonDocument json = JsonDocument.Parse(File.ReadAllText(report));
+        Assert.True(json.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal("upload", json.RootElement.GetProperty("telemetryMode").GetString());
+    }
+
+    [Theory]
+    [InlineData("telemetry", "off", "Telemetry client file")]
+    [InlineData("telemetry-forwarder", "off", "vcruntime140_app.dll")]
+    [InlineData("telemetry-missing", "upload", "runtimes/win-x64/native/vcruntime140_1_app.dll")]
+    [InlineData("telemetry-elsewhere", "upload", "lib/net8.0/Microsoft.Xbox.Telemetry.dll")]
+    [InlineData("native-folder", "upload", "runtimes/win-x64/native/data.bin")]
+    public async Task TelemetryModeRejectsWrongClientFiles(string defect, string mode, string expectedError)
+    {
+        string package = CreateFixture(defect);
+        string report = Path.Combine(_directory, "telemetry-failure.json");
+        var result = await RunScript("verify-package.ps1", "-PackagePath", package,
+            "-ExpectedVersion", FixtureVersion, "-ReportPath", report, "-TelemetryMode", mode);
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains(expectedError, result.Output, StringComparison.OrdinalIgnoreCase);
+        using JsonDocument json = JsonDocument.Parse(File.ReadAllText(report));
+        Assert.False(json.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal(mode, json.RootElement.GetProperty("telemetryMode").GetString());
+    }
+
+    [Theory]
+    [InlineData("GdkNetTelemetryUpload=true", "GdkNetTelemetryUpload=true requires GdkNetTelemetry=true")]
+    [InlineData("GdkNetTelemetry=maybe", "GdkNetTelemetry must be 'true' or 'false', not 'maybe'")]
+    [InlineData("GdkNetTelemetry=true", "Microsoft.Xbox.Telemetry.dll")]
+    public async Task TelemetryBuildSwitchesFailClearly(string property, string expectedError)
+    {
+        var result = await Run("dotnet", "msbuild", Path.Combine(RepositoryRoot(), "src", "GDK.Net", "GDK.Net.csproj"),
+            "-nologo", "-t:GdkNetValidateTelemetry", "-p:" + property,
+            "-p:GdkNetXboxTelemetryDir=" + Path.Combine(_directory, "no-packages"));
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains(expectedError, result.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TelemetryBuildSwitchesAcceptCompletePackageDirectory()
+    {
+        string root = Path.Combine(_directory, "packages");
+        foreach (string file in TelemetryPackageFiles(root))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllBytes(file, [1]);
+        }
+        var result = await Run("dotnet", "msbuild", Path.Combine(RepositoryRoot(), "src", "GDK.Net", "GDK.Net.csproj"),
+            "-nologo", "-t:GdkNetValidateTelemetry", "-p:GdkNetTelemetry=true", "-p:GdkNetTelemetryUpload=true",
+            "-p:GdkNetXboxTelemetryDir=" + root);
+        Assert.True(result.ExitCode == 0, result.Output);
     }
 
     [Theory]
@@ -164,6 +227,18 @@ public sealed class NuGetPackageTests : IDisposable
             if (defect == "native-folder") AddBytes(archive, "runtimes/win-x64/native/data.bin", [1]);
             if (defect == "redist-targets") AddText(archive, "build/GdkRedist.targets", "<Project/>");
             if (defect == "duplicate") AddBytes(archive, "lib/net8.0/GDK.Net.dll", assembly);
+            if (defect is "telemetry" or "telemetry-missing")
+            {
+                foreach (string name in TelemetryFiles.Where(name => defect == "telemetry" || name != "vcruntime140_1_app.dll"))
+                    AddBytes(archive, $"runtimes/win-x64/native/{name}", [1]);
+            }
+            if (defect == "telemetry-forwarder") AddBytes(archive, "runtimes/win-x64/native/vcruntime140_app.dll", [1]);
+            if (defect == "telemetry-elsewhere")
+            {
+                foreach (string name in TelemetryFiles)
+                    AddBytes(archive, $"runtimes/win-x64/native/{name}", [1]);
+                AddBytes(archive, "lib/net8.0/Microsoft.Xbox.Telemetry.dll", [1]);
+            }
         }
         if (defect != "symbols")
         {
@@ -221,9 +296,21 @@ public sealed class NuGetPackageTests : IDisposable
         stream.Write(bytes);
     }
 
-    private static async Task<(int ExitCode, string Output)> RunScript(string script, params string[] arguments)
+    private static string[] TelemetryPackageFiles(string root) =>
+    [
+        Path.Combine(root, "Microsoft.Xbox.Telemetry", "build", "native", "lib", "x64", "Microsoft.Xbox.Telemetry.dll"),
+        .. TelemetryFiles.Skip(1).Select(name => Path.Combine(root, "Microsoft.VCRTForwarders.140", "runtimes",
+            "win10-x64", "native", "release", name)),
+    ];
+
+    private static Task<(int ExitCode, string Output)> RunScript(string script, params string[] arguments) =>
+        Run("pwsh", new[] { "-NoLogo", "-NoProfile", "-File", Path.Combine(RepositoryRoot(), "eng", script) }
+            .Concat(arguments).ToArray());
+
+    private static async Task<(int ExitCode, string Output)> Run(string fileName, params string[] arguments)
     {
-        var start = new ProcessStartInfo("pwsh")
+        string command = fileName == "pwsh" ? Path.GetFileName(arguments[3]) : $"{fileName} {arguments[0]}";
+        var start = new ProcessStartInfo(fileName)
         {
             WorkingDirectory = RepositoryRoot(),
             RedirectStandardOutput = true,
@@ -231,7 +318,7 @@ public sealed class NuGetPackageTests : IDisposable
             UseShellExecute = false,
             CreateNoWindow = true
         };
-        foreach (string argument in new[] { "-NoLogo", "-NoProfile", "-File", Path.Combine(RepositoryRoot(), "eng", script) }.Concat(arguments))
+        foreach (string argument in arguments)
             start.ArgumentList.Add(argument);
         start.Environment.Remove("GameDKCoreLatest");
         start.Environment["MSBUILDDISABLENODEREUSE"] = "1";
@@ -253,7 +340,7 @@ public sealed class NuGetPackageTests : IDisposable
                 process.Kill(entireProcessTree: true);
                 await process.WaitForExitAsync();
             }
-            throw new TimeoutException($"{script} did not finish and close its output streams in four minutes.");
+            throw new TimeoutException($"{command} did not finish and close its output streams in four minutes.");
         }
         return (process.ExitCode, await stdout + Environment.NewLine + await stderr);
     }

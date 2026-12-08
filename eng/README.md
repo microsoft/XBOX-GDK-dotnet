@@ -30,6 +30,10 @@ The version override then changes package metadata only, not the existing assemb
 `verify-package.ps1 -PackagePath <nupkg> [-ExpectedVersion <string>] [-ReportPath <json>]`
 checks the managed assets, metadata, pinned GDK edition and adjacent symbol package.
 It rejects native binaries. Neither script needs an installed GDK or a live sandbox.
+Internal builds add `pack.ps1 -Telemetry [-TelemetryUpload] [-XboxTelemetryDir <path>]` and
+`verify-package.ps1 -TelemetryMode upload`; `fetch-xbox-telemetry.ps1` restores the client
+packages from an internal feed. See
+[Initialization telemetry](../docs/initialization-telemetry.md).
 Both exit nonzero on errors. See [Building](../docs/building.md#the-nuget-package) for the full
 contract, JSON evidence format and offline tests. `packaging/GdkRedist.targets` remains source-only.
 

@@ -80,4 +80,77 @@
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />
     <InternalsVisibleTo Include="GDK.Net.Tests" />
   </ItemGroup>
+
+  <!--
+    Initialization telemetry. See docs/initialization-telemetry.md.
+
+    GdkNetTelemetry (default false)
+      false: no telemetry code is compiled. Public and contributor builds use this.
+      true:  the library records the SdkComponentInitialized event in eligible development runs,
+             and the Microsoft.Xbox.Telemetry client and its CRT forwarders ship under
+             runtimes/win-x64/native. The build fails if a client file is missing.
+    GdkNetTelemetryUpload (default false, requires GdkNetTelemetry)
+      false: the event is only written to the debug output as a local preview.
+      true:  the event is sent through Microsoft.Xbox.Telemetry.
+    GdkNetXboxTelemetryDir (default <repo>/build/packages)
+      The extracted client packages. eng/fetch-xbox-telemetry.ps1 fills it (internal access only).
+
+    The library never links the client: it is loaded at run time, so GDK.Net still loads where the
+    client is absent (console, arm64, public builds).
+  -->
+  <PropertyGroup>
+    <GdkNetTelemetry Condition="'$(GdkNetTelemetry)' == ''">false</GdkNetTelemetry>
+    <GdkNetTelemetryUpload Condition="'$(GdkNetTelemetryUpload)' == ''">false</GdkNetTelemetryUpload>
+    <GdkNetXboxTelemetryDir Condition="'$(GdkNetXboxTelemetryDir)' == ''">$(MSBuildThisFileDirectory)..\..\build\packages</GdkNetXboxTelemetryDir>
+    <_GdkNetXboxTelemetryRoot>$([MSBuild]::NormalizeDirectory('$(GdkNetXboxTelemetryDir)'))</_GdkNetXboxTelemetryRoot>
+    <DefineConstants Condition="'$(GdkNetTelemetry)' == 'true'">$(DefineConstants);GDK_NET_TELEMETRY</DefineConstants>
+    <DefineConstants Condition="'$(GdkNetTelemetry)' == 'true' And '$(GdkNetTelemetryUpload)' == 'true'">$(DefineConstants);GDK_NET_TELEMETRY_UPLOAD</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="Telemetry\**" Condition="'$(GdkNetTelemetry)' != 'true'" />
+    <Compile Remove="Telemetry\TelemetryTransport.cs" Condition="'$(GdkNetTelemetryUpload)' != 'true'" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(GdkNetTelemetry)' == 'true'">
+    <GdkNetXboxTelemetryFile Include="$(_GdkNetXboxTelemetryRoot)Microsoft.Xbox.Telemetry\build\native\lib\x64\Microsoft.Xbox.Telemetry.dll" />
+    <GdkNetXboxTelemetryFile Include="$(_GdkNetXboxTelemetryRoot)Microsoft.VCRTForwarders.140\runtimes\win10-x64\native\release\msvcp140_app.dll" />
+    <GdkNetXboxTelemetryFile Include="$(_GdkNetXboxTelemetryRoot)Microsoft.VCRTForwarders.140\runtimes\win10-x64\native\release\vcruntime140_app.dll" />
+    <GdkNetXboxTelemetryFile Include="$(_GdkNetXboxTelemetryRoot)Microsoft.VCRTForwarders.140\runtimes\win10-x64\native\release\vcruntime140_1_app.dll" />
+    <None Include="@(GdkNetXboxTelemetryFile)"
+          Pack="true"
+          PackagePath="runtimes\win-x64\native\"
+          CopyToOutputDirectory="PreserveNewest"
+          Link="%(Filename)%(Extension)"
+          Visible="false" />
+  </ItemGroup>
+
+  <Target Name="GdkNetValidateTelemetry" BeforeTargets="PrepareForBuild;GenerateNuspec">
+    <Error Condition="'$(GdkNetTelemetry)' != 'true' And '$(GdkNetTelemetry)' != 'false'"
+           Text="GdkNetTelemetry must be 'true' or 'false', not '$(GdkNetTelemetry)'." />
+    <Error Condition="'$(GdkNetTelemetryUpload)' != 'true' And '$(GdkNetTelemetryUpload)' != 'false'"
+           Text="GdkNetTelemetryUpload must be 'true' or 'false', not '$(GdkNetTelemetryUpload)'." />
+    <Error Condition="'$(GdkNetTelemetryUpload)' == 'true' And '$(GdkNetTelemetry)' != 'true'"
+           Text="GdkNetTelemetryUpload=true requires GdkNetTelemetry=true." />
+    <Error Condition="'$(GdkNetTelemetry)' == 'true' And !Exists('%(GdkNetXboxTelemetryFile.FullPath)')"
+           Text="GdkNetTelemetry=true requires the Microsoft.Xbox.Telemetry and Microsoft.VCRTForwarders.140 packages, but '%(GdkNetXboxTelemetryFile.FullPath)' is missing. Run eng/fetch-xbox-telemetry.ps1 (internal feed access required), set GdkNetXboxTelemetryDir, or build with GdkNetTelemetry=false." />
+  </Target>
+
+  <!-- Build metadata for the event payload, as constants: no reflection is needed at run time. -->
+  <Target Name="GdkNetGenerateTelemetryBuildInfo"
+          BeforeTargets="CoreCompile"
+          DependsOnTargets="PrepareForBuild"
+          Condition="'$(GdkNetTelemetry)' == 'true'">
+    <PropertyGroup>
+      <_GdkNetTelemetryBuildInfo>$(IntermediateOutputPath)GdkNetTelemetryBuildInfo.g.cs</_GdkNetTelemetryBuildInfo>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_GdkNetTelemetryBuildInfo)"
+                      Overwrite="true"
+                      WriteOnlyWhenDifferent="true"
+                      Lines="// &lt;auto-generated/&gt;;namespace GDK.Net.Telemetry%3B;internal static class TelemetryBuildInfo;{;    internal const string ComponentVersion = &quot;$(VersionPrefix)&quot;%3B;    internal const string GdkEdition = &quot;$(GdkEdition)&quot;%3B;}" />
+    <ItemGroup>
+      <Compile Include="$(_GdkNetTelemetryBuildInfo)" />
+      <FileWrites Include="$(_GdkNetTelemetryBuildInfo)" />
+    </ItemGroup>
+  </Target>
 </Project>

@@ -197,6 +197,9 @@ public sealed class GameRuntime : IDisposable
         int hr = Invoke(static () => Native.XGameRuntimeInitialize());
         Hr.ThrowIfFailed(hr);
 
+#if GDK_NET_TELEMETRY
+        Telemetry.InitializationTelemetry.RecordGameRuntime(initializedWithOptions: false);
+#endif
         return new GameRuntime();
     }
 
@@ -252,6 +255,9 @@ public sealed class GameRuntime : IDisposable
 
         Hr.ThrowIfFailed(hr);
 
+#if GDK_NET_TELEMETRY
+        Telemetry.InitializationTelemetry.RecordGameRuntime(initializedWithOptions: options is not null);
+#endif
         return new GameRuntime();
     }
 
@@ -297,6 +303,11 @@ public sealed class GameRuntime : IDisposable
         // The task queue, when there is one, belongs to the caller who supplied it. This overload
         // never creates one, so there is nothing here to dispose.
         Native.XGameRuntimeUninitialize();
+
+#if GDK_NET_TELEMETRY
+        // Last, and bounded: queued initialization events drain on their own worker thread.
+        Telemetry.InitializationTelemetry.Shutdown();
+#endif
     }
 
     /// <summary>

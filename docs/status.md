@@ -124,6 +124,12 @@ runtime still initializes but the first `XUser` call fails with `0x89245110`
 ("no package identity"). Packaging remains what a title ships as, and
 `eng/run-package-tests.ps1` still exercises it; it is just no longer the only way to run.
 
+**Initialization telemetry**: builds from this repository contain no telemetry code. Internal
+builds can record one `SdkComponentInitialized` event after `GameRuntime.Initialize` and
+`PlayFabRuntime.Initialize` during unpackaged development runs. The library loads the client at
+run time, so it continues to load where the client is absent. See
+[Initialization telemetry](initialization-telemetry.md).
+
 **Verification**: `dotnet build -c Release` across `net8.0`, `net10.0` and `netstandard2.0` is
 warning-clean, and `dotnet test -c Release` passes 1216 tests. Interop correctness was cross-checked
 against ClangSharp output generated from the installed headers by `eng/generate-interop.ps1`.

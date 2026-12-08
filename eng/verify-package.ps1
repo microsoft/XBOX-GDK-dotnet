@@ -4,6 +4,10 @@
 .DESCRIPTION
     Exits nonzero on invalid packages. -ReportPath writes JSON evidence on success or failure.
     Reads managed metadata without loading or running the packaged assemblies.
+
+    -TelemetryMode off (the default) rejects the Microsoft.Xbox.Telemetry client files. Use upload
+    for a GdkNetTelemetry=true build: it requires exactly the client and its three CRT forwarders
+    under runtimes/win-x64/native/. See docs/initialization-telemetry.md.
 #>
 [CmdletBinding()]
 param(
@@ -13,7 +17,9 @@ param(
     [ValidateNotNullOrEmpty()]
     [string] $ExpectedVersion,
     [ValidateNotNullOrEmpty()]
-    [string] $ReportPath
+    [string] $ReportPath,
+    [ValidateSet('off', 'upload')]
+    [string] $TelemetryMode = 'off'
 )
 
 Set-StrictMode -Version Latest
@@ -111,14 +117,21 @@ function Get-Asset {
     return $entry
 }
 
+$telemetryFiles = @('Microsoft.Xbox.Telemetry.dll', 'msvcp140_app.dll', 'vcruntime140_app.dll', 'vcruntime140_1_app.dll')
+$telemetryEntries = @($telemetryFiles | ForEach-Object { "runtimes/win-x64/native/$_" })
+
 function Check-Entries {
-    param([IO.Compression.ZipArchive] $Archive, [string[]] $AllowedDlls)
+    param([IO.Compression.ZipArchive] $Archive, [string[]] $AllowedDlls, [string[]] $AllowedNative = @())
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($entry in $Archive.Entries) {
         $name = $entry.FullName
         if (-not $seen.Add($name)) { throw "Duplicate package entry '$name'." }
         if ($name.Contains('\') -or $name -match '(^/|(^|/)\.\.(/|$))') {
             throw "Invalid package entry path '$name'."
+        }
+        if ($name -cin $AllowedNative) { continue }
+        if ([IO.Path]::GetFileName($name) -in $telemetryFiles) {
+            throw "Telemetry client file '$name' is not allowed in telemetry mode '$TelemetryMode'."
         }
         if (($name -match '\.dll$' -and $name -cnotin $AllowedDlls) -or
             $name -match '(^|/)runtimes/[^/]+/native/|\.(exe|so|dylib|lib|a|msixvc|cab|msi)$') {
@@ -139,6 +152,7 @@ $report = [ordered]@{
     gdkEdition = $null
     targetFrameworks = @('net8.0', 'net10.0', 'netstandard2.0')
     gdkRedistTargetsIncluded = $false
+    telemetryMode = $TelemetryMode
     success = $false
     errors = @()
 }
@@ -151,7 +165,11 @@ try {
     try {
         $report.gdkRedistTargetsIncluded = @($package.Entries | Where-Object { $_.FullName -match '(^|/)GdkRedist\.targets$' }).Count -gt 0
         $dlls = @($report.targetFrameworks | ForEach-Object { "lib/$_/GDK.Net.dll" })
-        Check-Entries $package $dlls
+        $allowedNative = if ($TelemetryMode -ceq 'upload') { $telemetryEntries } else { @() }
+        Check-Entries $package $dlls $allowedNative
+        foreach ($name in $allowedNative) {
+            $null = Get-Asset $package $name
+        }
         $metadata = Read-Nuspec $package
         $report.packageId = Read-Field $metadata 'id'
         $report.version = Read-Field $metadata 'version'
