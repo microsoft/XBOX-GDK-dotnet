@@ -1,5 +1,14 @@
 # GDK engineering tools
 
+## Backport fixes
+
+Use `pwsh eng/backport.ps1 -PullRequest <number>` after a PR merges into `main`.
+The script opens one backport PR for each branch in `.github/release-branches.json`.
+An empty list makes no changes. It needs Git, PowerShell 7, and an authenticated GitHub CLI
+with push access. It uses a separate worktree and keeps it if an error occurs.
+See [Backport fixes](../docs/branching-and-gdk-support.md#backport-fixes) for repeat runs,
+conflicts, and recovery. The offline tests are in `tests/GDK.Net.Tests/BackportTests.cs`.
+
 ## NuGet packaging
 
 Use `pack.ps1` for the library NuGet package, not `package.ps1`. The latter builds an MSIXVC
