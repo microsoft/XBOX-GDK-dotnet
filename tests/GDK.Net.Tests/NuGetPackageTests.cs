@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -41,15 +42,23 @@ public sealed class NuGetPackageTests : IDisposable
     [Fact]
     public async Task PackageVerifierAcceptsCaseInsensitiveExpectedTelemetrySettings()
     {
-        string package = CreateFixture();
+        bool telemetryEnabled = ReadTelemetryBuildSetting("GdkNetTelemetry");
+        bool telemetryUploadEnabled = ReadTelemetryBuildSetting("GdkNetTelemetryUpload");
+        string mode = telemetryEnabled ? "upload" : "off";
+        string package = CreateFixture(telemetryEnabled ? "telemetry" : null);
         string report = Path.Combine(_directory, "uppercase-settings.json");
         var result = await RunScript("verify-package.ps1", "-PackagePath", package,
             "-ExpectedVersion", FixtureVersion, "-ReportPath", report,
-            "-ExpectedGdkNetTelemetry", "False", "-ExpectedGdkNetTelemetryUpload", "FALSE");
+            "-TelemetryMode", mode,
+            "-ExpectedGdkNetTelemetry", telemetryEnabled.ToString().ToUpperInvariant(),
+            "-ExpectedGdkNetTelemetryUpload", telemetryUploadEnabled.ToString().ToUpperInvariant());
         Assert.True(result.ExitCode == 0, result.Output);
         using JsonDocument json = JsonDocument.Parse(File.ReadAllText(report));
-        Assert.Equal("false", json.RootElement.GetProperty("gdkNetTelemetry").GetString());
-        Assert.Equal("false", json.RootElement.GetProperty("gdkNetTelemetryUpload").GetString());
+        Assert.Equal(mode, json.RootElement.GetProperty("telemetryMode").GetString());
+        Assert.Equal(telemetryEnabled.ToString().ToLowerInvariant(),
+            json.RootElement.GetProperty("gdkNetTelemetry").GetString());
+        Assert.Equal(telemetryUploadEnabled.ToString().ToLowerInvariant(),
+            json.RootElement.GetProperty("gdkNetTelemetryUpload").GetString());
     }
 
     [Theory]
@@ -333,6 +342,16 @@ public sealed class NuGetPackageTests : IDisposable
         .. TelemetryFiles.Skip(1).Select(name => Path.Combine(root, "Microsoft.VCRTForwarders.140", "runtimes",
             "win10-x64", "native", "release", name)),
     ];
+
+    private static bool ReadTelemetryBuildSetting(string name)
+    {
+        AssemblyMetadataAttribute metadata = typeof(GameRuntime).Assembly
+            .GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Single(attribute => attribute.Key == name);
+        return bool.TryParse(metadata.Value, out bool value)
+            ? value
+            : throw new InvalidOperationException($"Assembly metadata '{name}' is not a Boolean value.");
+    }
 
     private static Task<(int ExitCode, string Output)> RunScript(string script, params string[] arguments) =>
         Run("pwsh", new[] { "-NoLogo", "-NoProfile", "-File", Path.Combine(RepositoryRoot(), "eng", script) }
