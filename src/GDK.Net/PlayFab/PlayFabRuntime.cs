@@ -60,6 +60,10 @@ public static class PlayFabRuntime
         }
 
         Volatile.Write(ref _initialized, 1);
+
+#if GDK_NET_TELEMETRY
+        Telemetry.InitializationTelemetry.RecordPlayFab();
+#endif
     }
 
     /// <summary>

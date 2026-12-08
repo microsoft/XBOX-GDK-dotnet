@@ -215,6 +215,9 @@ public sealed unsafe class PartyXblManager : IDisposable
             IntPtr handle;
             PartyInterop.CheckXbl(
                 NativePlayFab.PartyXblInitialize(party.Handle, (byte*)text, &handle));
+#if GDK_NET_TELEMETRY
+            Telemetry.InitializationTelemetry.NotePlayFabTitleId(titleId);
+#endif
             return new PartyXblManager(handle);
         }
         finally

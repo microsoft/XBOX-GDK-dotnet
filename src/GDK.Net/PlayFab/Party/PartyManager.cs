@@ -70,6 +70,9 @@ public sealed unsafe class PartyManager : IDisposable
 
             var manager = new PartyManager(handle);
             RuntimeLifetime.Register(SubsystemOrder.PlayFabParty, manager);
+#if GDK_NET_TELEMETRY
+            Telemetry.InitializationTelemetry.NotePlayFabTitleId(titleId);
+#endif
             return manager;
         }
         finally
