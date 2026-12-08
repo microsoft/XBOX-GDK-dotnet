@@ -36,6 +36,9 @@ public sealed unsafe class PlayFabServiceConfig : IDisposable
         Hr.ThrowIfFailed(
             NativePlayFab.PFServiceConfigCreateHandle(arena.String(apiEndpoint), arena.String(titleId), &raw));
         _handle = new PlayFabServiceConfigHandle(raw);
+#if GDK_NET_TELEMETRY
+        Telemetry.InitializationTelemetry.NotePlayFabTitleId(titleId);
+#endif
     }
 
     private PlayFabServiceConfig(IntPtr rawHandle)

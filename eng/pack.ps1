@@ -4,9 +4,16 @@
 .DESCRIPTION
     Uses the repository version unless -Version is set. Relative output paths use the current
     directory. -NoBuild uses existing artifacts for the selected configuration without restore
-    or compilation. A version override then changes package metadata, not the existing assemblies.
+    or compilation. It rejects artifacts whose compiled telemetry settings do not match the
+    requested settings. A version override then changes package metadata, not the existing assemblies.
+
     -TargetFrameworks packs only the given frameworks (MSBuild property GdkNetTargetFrameworks).
     The package check expects exactly the lib/ folders of the frameworks that MSBuild evaluates.
+
+    -Telemetry and -TelemetryUpload set the GdkNetTelemetry and GdkNetTelemetryUpload MSBuild
+    properties; -XboxTelemetryDir sets GdkNetXboxTelemetryDir. The script reads the evaluated
+    GdkNetTelemetry value back, so an environment variable also works, and verifies the package in
+    the matching telemetry mode. See docs/initialization-telemetry.md.
 #>
 [CmdletBinding()]
 param(
@@ -18,7 +25,11 @@ param(
     [string] $OutputDirectory = (Join-Path $PSScriptRoot '..\artifacts\nuget'),
     [ValidateNotNullOrEmpty()]
     [string[]] $TargetFrameworks,
-    [switch] $NoBuild
+    [switch] $NoBuild,
+    [switch] $Telemetry,
+    [switch] $TelemetryUpload,
+    [ValidateNotNullOrEmpty()]
+    [string] $XboxTelemetryDir
 )
 
 Set-StrictMode -Version Latest
@@ -37,10 +48,20 @@ if ($PSBoundParameters.ContainsKey('TargetFrameworks')) {
     if ($requestedFrameworks.Count -eq 0) { throw 'TargetFrameworks must name at least one framework.' }
     $properties += '-p:GdkNetTargetFrameworks=' + ($requestedFrameworks -join '%3B')
 }
+if ($Telemetry) {
+    $properties += '-p:GdkNetTelemetry=true'
+}
+if ($TelemetryUpload) {
+    $properties += '-p:GdkNetTelemetryUpload=true'
+}
+if ($XboxTelemetryDir) {
+    $properties += "-p:GdkNetXboxTelemetryDir=$([IO.Path]::GetFullPath($XboxTelemetryDir))"
+}
 
-$evaluated = & dotnet msbuild $project -nologo -getProperty:PackageVersion -getProperty:TargetFrameworks @properties
+$evaluated = & dotnet msbuild $project -nologo -getProperty:PackageVersion -getProperty:TargetFrameworks `
+    -getProperty:GdkNetTelemetry -getProperty:GdkNetTelemetryUpload @properties
 if ($LASTEXITCODE -ne 0) {
-    throw "Cannot read PackageVersion and TargetFrameworks from '$project' (dotnet exit code $LASTEXITCODE)."
+    throw "Cannot read the package properties from '$project' (dotnet exit code $LASTEXITCODE)."
 }
 $evaluated = ($evaluated -join "`n" | ConvertFrom-Json).Properties
 $packageVersion = $evaluated.PackageVersion.Trim()
@@ -51,6 +72,10 @@ $packageFrameworks = @($evaluated.TargetFrameworks -split ';' | Where-Object { $
 if ($requestedFrameworks -and (Compare-Object $requestedFrameworks $packageFrameworks)) {
     throw "GDK.Net does not support all of -TargetFrameworks '$($requestedFrameworks -join ',')'. Of these, it supports only: $($packageFrameworks -join ',')."
 }
+
+$telemetryEnabled = $evaluated.GdkNetTelemetry.Trim().ToLowerInvariant()
+$telemetryUploadEnabled = $evaluated.GdkNetTelemetryUpload.Trim().ToLowerInvariant()
+$telemetryMode = if ($telemetryEnabled -eq 'true') { 'upload' } else { 'off' }
 
 $arguments = @('pack', $project, '--configuration', $Configuration, '--output', $output) + $properties
 if ($NoBuild) {
@@ -76,7 +101,9 @@ try {
     if (-not (Test-Path -LiteralPath $symbols -PathType Leaf)) {
         throw "Missing symbol package '$symbols'. Build with portable PDBs and IncludeSymbols=true."
     }
-    & (Join-Path $PSScriptRoot 'verify-package.ps1') -PackagePath $package.FullName -ExpectedVersion $packageVersion -TargetFrameworks $packageFrameworks
+    & (Join-Path $PSScriptRoot 'verify-package.ps1') -PackagePath $package.FullName -ExpectedVersion $packageVersion `
+        -TargetFrameworks $packageFrameworks -TelemetryMode $telemetryMode -ExpectedGdkNetTelemetry $telemetryEnabled `
+        -ExpectedGdkNetTelemetryUpload $telemetryUploadEnabled
     foreach ($path in @($package.FullName, $symbols)) {
         $destination = Join-Path $output ([IO.Path]::GetFileName($path))
         Move-Item -LiteralPath $path -Destination $destination -Force

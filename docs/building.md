@@ -184,7 +184,9 @@ The public script contracts are:
 
 ```text
 eng/pack.ps1 [-Configuration Release] [-Version <string>] [-OutputDirectory <path>] [-TargetFrameworks <string[]>] [-NoBuild]
+             [-Telemetry] [-TelemetryUpload] [-XboxTelemetryDir <path>]
 eng/verify-package.ps1 -PackagePath <nupkg> [-ExpectedVersion <string>] [-ReportPath <json>] [-TargetFrameworks <string[]>]
+                       [-TelemetryMode off|upload]
 ```
 
 `pack.ps1` packs only `src/GDK.Net/GDK.Net.csproj`. The default version comes from the
@@ -234,6 +236,14 @@ target. The verifier compares each PDB ID with the assembly's debug directory.
 Native libraries, GDK binaries, and extra DLLs are not allowed in either archive.
 The required managed DLLs are allowed.
 
+The telemetry switches are for internal builds only. `-Telemetry` and `-TelemetryUpload` set the
+`GdkNetTelemetry` and `GdkNetTelemetryUpload` MSBuild properties, and `-XboxTelemetryDir` sets
+`GdkNetXboxTelemetryDir`. With `GdkNetTelemetry=true`, the package also contains the
+Microsoft.Xbox.Telemetry client and its three CRT forwarders under `runtimes/win-x64/native/`, and
+`pack.ps1` verifies with `-TelemetryMode upload`. That mode requires exactly those 4 files. The
+default mode, `off`, fails if one of them is in the package. Public CI uses the defaults. See
+[Initialization telemetry](initialization-telemetry.md).
+
 `eng/packaging/GdkRedist.targets` is **source-only**: it does not ship in this NuGet package.
 The scripts do not copy installed GDK binaries. Titles must supply separately licensed native
 runtime files. The MSIXVC title scripts remain separate and still require an installed GDK.
@@ -241,8 +251,7 @@ runtime files. The MSIXVC title scripts remain separate and still require an ins
 The verifier exits nonzero with an error on failure. `-ReportPath` writes UTF-8 JSON on success
 or package-check failure. Report schema version 1 includes `success`, `errors`, `packagePath`,
 `symbolPackagePath`, `packageId`, `version`, `gdkEdition`, `targetFrameworks` (the expected
-frameworks), and
-`gdkRedistTargetsIncluded`. An unavailable field is `null`. A report write error also stops the
+frameworks), `gdkRedistTargetsIncluded`, and `telemetryMode`. An unavailable field is `null`. A report write error also stops the
 script. The report is pipeline evidence, not a package signature or a live-runtime test.
 
 Run the offline fixtures and real pack/verify entry-point tests with:

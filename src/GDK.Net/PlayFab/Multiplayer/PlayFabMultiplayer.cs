@@ -82,6 +82,9 @@ public sealed unsafe class PlayFabMultiplayer : IDisposable
 
             var multiplayer = new PlayFabMultiplayer(handle);
             RuntimeLifetime.Register(SubsystemOrder.PlayFabMultiplayer, multiplayer);
+#if GDK_NET_TELEMETRY
+            Telemetry.InitializationTelemetry.NotePlayFabTitleId(titleId);
+#endif
             return multiplayer;
         }
         finally

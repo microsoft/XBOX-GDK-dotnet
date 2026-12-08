@@ -18,4 +18,10 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\GDK.Net\GDK.Net.csproj" />
   </ItemGroup>
+
+  <!-- The library compiles its telemetry sources only when GdkNetTelemetry=true. The pure event
+       logic has no native dependency, so the tests compile it directly in the default build. -->
+  <ItemGroup Condition="'$(GdkNetTelemetry)' != 'true'">
+    <Compile Include="..\..\src\GDK.Net\Telemetry\TelemetryEvent.cs" Link="Telemetry\TelemetryEvent.cs" />
+  </ItemGroup>
 </Project>

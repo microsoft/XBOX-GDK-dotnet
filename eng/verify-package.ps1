@@ -5,6 +5,12 @@
     Exits nonzero on invalid packages. -ReportPath writes JSON evidence on success or failure.
     Reads managed metadata without loading or running the packaged assemblies.
     -TargetFrameworks sets the exact lib/ folders that both archives must contain.
+
+    -TelemetryMode off (the default) rejects the Microsoft.Xbox.Telemetry client files. Use upload
+    for a GdkNetTelemetry=true build: it requires exactly the client and its three CRT forwarders
+    under runtimes/win-x64/native/. See docs/initialization-telemetry.md.
+    -ExpectedGdkNetTelemetry and -ExpectedGdkNetTelemetryUpload also check the compiled mode in
+    each GDK.Net assembly. eng/pack.ps1 uses these parameters to reject stale -NoBuild artifacts.
 #>
 [CmdletBinding()]
 param(
@@ -16,7 +22,11 @@ param(
     [ValidateNotNullOrEmpty()]
     [string] $ReportPath,
     [ValidateNotNullOrEmpty()]
-    [string[]] $TargetFrameworks = @('net8.0', 'net10.0', 'netstandard2.0')
+    [string[]] $TargetFrameworks = @('net8.0', 'net10.0', 'netstandard2.0'),
+    [ValidateSet('off', 'upload')]
+    [string] $TelemetryMode = 'off',
+    [string] $ExpectedGdkNetTelemetry,
+    [string] $ExpectedGdkNetTelemetryUpload
 )
 
 Set-StrictMode -Version Latest
@@ -24,6 +34,13 @@ $ErrorActionPreference = 'Stop'
 # 'pwsh -File' gives one comma-separated string, so split it here.
 $TargetFrameworks = @($TargetFrameworks -split '[,;]' | ForEach-Object Trim | Where-Object { $_ })
 if ($TargetFrameworks.Count -eq 0) { throw 'TargetFrameworks must name at least one framework.' }
+$TelemetryMode = $TelemetryMode.ToLowerInvariant()
+$ExpectedGdkNetTelemetry = if (-not [string]::IsNullOrEmpty($ExpectedGdkNetTelemetry)) {
+    $ExpectedGdkNetTelemetry.ToLowerInvariant()
+} else { '' }
+$ExpectedGdkNetTelemetryUpload = if (-not [string]::IsNullOrEmpty($ExpectedGdkNetTelemetryUpload)) {
+    $ExpectedGdkNetTelemetryUpload.ToLowerInvariant()
+} else { '' }
 
 if (-not ('GdkNetPackageMetadata' -as [type])) {
     Add-Type -TypeDefinition @'
@@ -61,6 +78,40 @@ public static class GdkNetPackageMetadata
             if (blob.ReadSerializedString() == "GdkEdition") return blob.ReadSerializedString();
         }
         throw new InvalidDataException("Missing GdkEdition assembly metadata.");
+    }
+
+    public static string[] ReadTelemetryBuildMode(Stream input)
+    {
+        using var buffer = new MemoryStream();
+        input.CopyTo(buffer);
+        buffer.Position = 0;
+        using var pe = new PEReader(buffer);
+        if (!pe.HasMetadata || pe.PEHeaders.CorHeader == null)
+            throw new InvalidDataException("Expected a managed assembly with metadata.");
+        var metadata = pe.GetMetadataReader();
+        string telemetry = null;
+        string upload = null;
+        foreach (var handle in metadata.GetAssemblyDefinition().GetCustomAttributes())
+        {
+            var attribute = metadata.GetCustomAttribute(handle);
+            if (attribute.Constructor.Kind != HandleKind.MemberReference) continue;
+            var constructor = metadata.GetMemberReference((MemberReferenceHandle)attribute.Constructor);
+            if (constructor.Parent.Kind != HandleKind.TypeReference) continue;
+            var type = metadata.GetTypeReference((TypeReferenceHandle)constructor.Parent);
+            if (metadata.GetString(type.Namespace) != "System.Reflection" ||
+                metadata.GetString(type.Name) != "AssemblyMetadataAttribute") continue;
+            var blob = metadata.GetBlobReader(attribute.Value);
+            if (blob.ReadUInt16() != 1) continue;
+            string key = blob.ReadSerializedString();
+            string value = blob.ReadSerializedString();
+            if (key == "GdkNetTelemetry") telemetry = value;
+            if (key == "GdkNetTelemetryUpload") upload = value;
+        }
+        return new[]
+        {
+            telemetry == null ? null : telemetry.ToLowerInvariant(),
+            upload == null ? null : upload.ToLowerInvariant()
+        };
     }
 
     public static void CheckPdb(Stream input, Stream assemblyInput)
@@ -126,14 +177,21 @@ function Check-LibFolders {
     }
 }
 
+$telemetryFiles = @('Microsoft.Xbox.Telemetry.dll', 'msvcp140_app.dll', 'vcruntime140_app.dll', 'vcruntime140_1_app.dll')
+$telemetryEntries = @($telemetryFiles | ForEach-Object { "runtimes/win-x64/native/$_" })
+
 function Check-Entries {
-    param([IO.Compression.ZipArchive] $Archive, [string[]] $AllowedDlls)
+    param([IO.Compression.ZipArchive] $Archive, [string[]] $AllowedDlls, [string[]] $AllowedNative = @())
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($entry in $Archive.Entries) {
         $name = $entry.FullName
         if (-not $seen.Add($name)) { throw "Duplicate package entry '$name'." }
         if ($name.Contains('\') -or $name -match '(^/|(^|/)\.\.(/|$))') {
             throw "Invalid package entry path '$name'."
+        }
+        if ($name -cin $AllowedNative) { continue }
+        if ([IO.Path]::GetFileName($name) -in $telemetryFiles) {
+            throw "Telemetry client file '$name' is not allowed in telemetry mode '$TelemetryMode'."
         }
         if (($name -match '\.dll$' -and $name -cnotin $AllowedDlls) -or
             $name -match '(^|/)runtimes/[^/]+/native/|\.(exe|so|dylib|lib|a|msixvc|cab|msi)$') {
@@ -154,10 +212,21 @@ $report = [ordered]@{
     gdkEdition = $null
     targetFrameworks = $TargetFrameworks
     gdkRedistTargetsIncluded = $false
+    telemetryMode = $TelemetryMode
+    gdkNetTelemetry = $null
+    gdkNetTelemetryUpload = $null
     success = $false
     errors = @()
 }
 try {
+    if ([string]::IsNullOrEmpty($ExpectedGdkNetTelemetry) -ne
+        [string]::IsNullOrEmpty($ExpectedGdkNetTelemetryUpload)) {
+        throw 'ExpectedGdkNetTelemetry and ExpectedGdkNetTelemetryUpload must be set together.'
+    }
+    if ((-not [string]::IsNullOrEmpty($ExpectedGdkNetTelemetry) -and $ExpectedGdkNetTelemetry -notin @('true', 'false')) -or
+        (-not [string]::IsNullOrEmpty($ExpectedGdkNetTelemetryUpload) -and $ExpectedGdkNetTelemetryUpload -notin @('true', 'false'))) {
+        throw 'ExpectedGdkNetTelemetry and ExpectedGdkNetTelemetryUpload must be true or false.'
+    }
     if ([IO.Path]::GetExtension($report.packagePath) -cne '.nupkg') { throw 'PackagePath must name a .nupkg file.' }
     $report.symbolPackagePath = [IO.Path]::ChangeExtension($report.packagePath, '.snupkg')
     $pin = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\.github\gdk-version.json') -Raw | ConvertFrom-Json
@@ -167,7 +236,11 @@ try {
         $report.gdkRedistTargetsIncluded = @($package.Entries | Where-Object { $_.FullName -match '(^|/)GdkRedist\.targets$' }).Count -gt 0
         $dlls = @($report.targetFrameworks | ForEach-Object { "lib/$_/GDK.Net.dll" })
         Check-LibFolders $package $report.targetFrameworks
-        Check-Entries $package $dlls
+        $allowedNative = if ($TelemetryMode -ieq 'upload') { $telemetryEntries } else { @() }
+        Check-Entries $package $dlls $allowedNative
+        foreach ($name in $allowedNative) {
+            $null = Get-Asset $package $name
+        }
         $metadata = Read-Nuspec $package
         $report.packageId = Read-Field $metadata 'id'
         $report.version = Read-Field $metadata 'version'
@@ -197,6 +270,25 @@ try {
             catch { throw "Invalid managed IL assembly '$($entry.FullName)': $($_.Exception.Message)" }
             finally { $stream.Dispose() }
             if ($edition -cne $pin.edition) { throw "GdkEdition in '$($entry.FullName)' is '$edition'; expected '$($pin.edition)'." }
+            if (-not [string]::IsNullOrEmpty($ExpectedGdkNetTelemetry)) {
+                $stream = $entry.Open()
+                try { $buildMode = [GdkNetPackageMetadata]::ReadTelemetryBuildMode($stream) }
+                catch { throw "Cannot read telemetry build mode from '$($entry.FullName)': $($_.Exception.Message)" }
+                finally { $stream.Dispose() }
+                if ($buildMode[0] -cne $ExpectedGdkNetTelemetry) {
+                    throw "GdkNetTelemetry in '$($entry.FullName)' is '$($buildMode[0])'; expected '$ExpectedGdkNetTelemetry'."
+                }
+                if ($buildMode[1] -cne $ExpectedGdkNetTelemetryUpload) {
+                    throw "GdkNetTelemetryUpload in '$($entry.FullName)' is '$($buildMode[1])'; expected '$ExpectedGdkNetTelemetryUpload'."
+                }
+                if (-not [string]::IsNullOrEmpty($report.gdkNetTelemetry) -and
+                    ($report.gdkNetTelemetry -cne $buildMode[0] -or
+                     $report.gdkNetTelemetryUpload -cne $buildMode[1])) {
+                    throw "Telemetry build mode differs between target frameworks at '$($entry.FullName)'."
+                }
+                $report.gdkNetTelemetry = $buildMode[0]
+                $report.gdkNetTelemetryUpload = $buildMode[1]
+            }
             $entry = Get-Asset $package "lib/$tfm/GDK.Net.xml"
             $reader = [IO.StreamReader]::new($entry.Open())
             try {

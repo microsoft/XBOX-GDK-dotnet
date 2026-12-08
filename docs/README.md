@@ -29,3 +29,5 @@ Full documentation tree for the .NET projection of the Microsoft GDK.
   AOT-publish a title
 - [**Title-implemented UI**](custom-game-ui.md): drawing the runtime's dialogs yourself, and the
   threading rules that come with it
+- [**Initialization telemetry**](initialization-telemetry.md): what internal builds record, when,
+  how to stop it, and the build switches

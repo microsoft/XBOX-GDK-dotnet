@@ -33,6 +33,10 @@ Use it only for an official build that must leave out an out-of-support .NET ver
 checks the managed assets, metadata, pinned GDK edition and adjacent symbol package.
 `-TargetFrameworks` sets the exact `lib/` folders. The default is `net8.0,net10.0,netstandard2.0`.
 It rejects native binaries. Neither script needs an installed GDK or a live sandbox.
+Internal builds add `pack.ps1 -Telemetry [-TelemetryUpload] [-XboxTelemetryDir <path>]` and
+`verify-package.ps1 -TelemetryMode upload`; `fetch-xbox-telemetry.ps1` restores the client
+packages from an internal feed. See
+[Initialization telemetry](../docs/initialization-telemetry.md).
 Both exit nonzero on errors. See [Building](../docs/building.md#the-nuget-package) for the full
 contract, JSON evidence format and offline tests. `packaging/GdkRedist.targets` remains source-only.
 
