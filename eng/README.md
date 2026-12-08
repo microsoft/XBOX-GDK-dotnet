@@ -21,14 +21,17 @@ pwsh eng/verify-package.ps1 -PackagePath artifacts\nuget\GDK.Net.2604.4.0-ci.123
     -ExpectedVersion 2604.4.0-ci.123 -ReportPath artifacts\nuget\verification.json
 ```
 
-`pack.ps1 [-Configuration Release] [-Version <string>] [-OutputDirectory <path>] [-NoBuild]`
+`pack.ps1 [-Configuration Release] [-Version <string>] [-OutputDirectory <path>] [-TargetFrameworks <string[]>] [-NoBuild]`
 uses the repository version and `artifacts\nuget` by default. It sets
 `ContinuousIntegrationBuild=true` and prints the `.nupkg` and `.snupkg` paths after verification.
-`-NoBuild` needs existing artifacts for all three targets in the selected configuration.
+`-NoBuild` needs existing artifacts for all packed targets in the selected configuration.
 The version override then changes package metadata only, not the existing assemblies.
+`-TargetFrameworks` packs only the given frameworks, for example `net10.0,netstandard2.0`.
+Use it only for an official build that must leave out an out-of-support .NET version.
 
-`verify-package.ps1 -PackagePath <nupkg> [-ExpectedVersion <string>] [-ReportPath <json>]`
+`verify-package.ps1 -PackagePath <nupkg> [-ExpectedVersion <string>] [-ReportPath <json>] [-TargetFrameworks <string[]>]`
 checks the managed assets, metadata, pinned GDK edition and adjacent symbol package.
+`-TargetFrameworks` sets the exact `lib/` folders. The default is `net8.0,net10.0,netstandard2.0`.
 It rejects native binaries. Neither script needs an installed GDK or a live sandbox.
 Both exit nonzero on errors. See [Building](../docs/building.md#the-nuget-package) for the full
 contract, JSON evidence format and offline tests. `packaging/GdkRedist.targets` remains source-only.

@@ -4,6 +4,7 @@
 .DESCRIPTION
     Exits nonzero on invalid packages. -ReportPath writes JSON evidence on success or failure.
     Reads managed metadata without loading or running the packaged assemblies.
+    -TargetFrameworks sets the exact lib/ folders that both archives must contain.
 #>
 [CmdletBinding()]
 param(
@@ -13,11 +14,16 @@ param(
     [ValidateNotNullOrEmpty()]
     [string] $ExpectedVersion,
     [ValidateNotNullOrEmpty()]
-    [string] $ReportPath
+    [string] $ReportPath,
+    [ValidateNotNullOrEmpty()]
+    [string[]] $TargetFrameworks = @('net8.0', 'net10.0', 'netstandard2.0')
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# 'pwsh -File' gives one comma-separated string, so split it here.
+$TargetFrameworks = @($TargetFrameworks -split '[,;]' | ForEach-Object Trim | Where-Object { $_ })
+if ($TargetFrameworks.Count -eq 0) { throw 'TargetFrameworks must name at least one framework.' }
 
 if (-not ('GdkNetPackageMetadata' -as [type])) {
     Add-Type -TypeDefinition @'
@@ -111,6 +117,15 @@ function Get-Asset {
     return $entry
 }
 
+function Check-LibFolders {
+    param([IO.Compression.ZipArchive] $Archive, [string[]] $Expected)
+    foreach ($entry in $Archive.Entries) {
+        if ($entry.FullName -match '^lib/([^/]+)/' -and $Matches[1] -cnotin $Expected) {
+            throw "Unexpected lib folder 'lib/$($Matches[1])/'. Expected only: $($Expected -join ', ')."
+        }
+    }
+}
+
 function Check-Entries {
     param([IO.Compression.ZipArchive] $Archive, [string[]] $AllowedDlls)
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -137,7 +152,7 @@ $report = [ordered]@{
     packageId = $null
     version = $null
     gdkEdition = $null
-    targetFrameworks = @('net8.0', 'net10.0', 'netstandard2.0')
+    targetFrameworks = $TargetFrameworks
     gdkRedistTargetsIncluded = $false
     success = $false
     errors = @()
@@ -151,6 +166,7 @@ try {
     try {
         $report.gdkRedistTargetsIncluded = @($package.Entries | Where-Object { $_.FullName -match '(^|/)GdkRedist\.targets$' }).Count -gt 0
         $dlls = @($report.targetFrameworks | ForEach-Object { "lib/$_/GDK.Net.dll" })
+        Check-LibFolders $package $report.targetFrameworks
         Check-Entries $package $dlls
         $metadata = Read-Nuspec $package
         $report.packageId = Read-Field $metadata 'id'
@@ -201,6 +217,7 @@ try {
     try {
         $report.gdkRedistTargetsIncluded = $report.gdkRedistTargetsIncluded -or
             @($symbols.Entries | Where-Object { $_.FullName -match '(^|/)GdkRedist\.targets$' }).Count -gt 0
+        Check-LibFolders $symbols $report.targetFrameworks
         Check-Entries $symbols @()
         $symbolMetadata = Read-Nuspec $symbols
         if ((Read-Field $symbolMetadata 'id') -cne $report.packageId -or

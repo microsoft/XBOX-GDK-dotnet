@@ -1,0 +1,16 @@
+<Project InitialTargets="_GdkNetCheckTargetFrameworks">
+  <!--
+    Opt-in override of the target framework list, for example
+    -p:GdkNetTargetFrameworks=net10.0%3Bnetstandard2.0. Each multi-target project keeps only
+    the frameworks that it supports and that are in the list. When the property is empty,
+    nothing changes.
+  -->
+  <PropertyGroup Condition="'$(GdkNetTargetFrameworks)' != '' And '$(TargetFrameworks)' != ''">
+    <TargetFrameworks>$([MSBuild]::Unescape($([MSBuild]::FilterTargetFrameworks('$(TargetFrameworks)', '$(GdkNetTargetFrameworks)'))))</TargetFrameworks>
+  </PropertyGroup>
+
+  <Target Name="_GdkNetCheckTargetFrameworks"
+          Condition="'$(GdkNetTargetFrameworks)' != '' And '$(TargetFrameworks)' == '' And '$(TargetFramework)' == ''">
+    <Error Text="GdkNetTargetFrameworks '$(GdkNetTargetFrameworks)' has no framework that '$(MSBuildProjectName)' supports." />
+  </Target>
+</Project>
