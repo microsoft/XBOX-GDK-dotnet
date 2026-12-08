@@ -38,6 +38,20 @@ public sealed class NuGetPackageTests : IDisposable
         Assert.Equal("off", json.RootElement.GetProperty("telemetryMode").GetString());
     }
 
+    [Fact]
+    public async Task PackageVerifierAcceptsCaseInsensitiveExpectedTelemetrySettings()
+    {
+        string package = CreateFixture();
+        string report = Path.Combine(_directory, "uppercase-settings.json");
+        var result = await RunScript("verify-package.ps1", "-PackagePath", package,
+            "-ExpectedVersion", FixtureVersion, "-ReportPath", report,
+            "-ExpectedGdkNetTelemetry", "False", "-ExpectedGdkNetTelemetryUpload", "FALSE");
+        Assert.True(result.ExitCode == 0, result.Output);
+        using JsonDocument json = JsonDocument.Parse(File.ReadAllText(report));
+        Assert.Equal("false", json.RootElement.GetProperty("gdkNetTelemetry").GetString());
+        Assert.Equal("false", json.RootElement.GetProperty("gdkNetTelemetryUpload").GetString());
+    }
+
     [Theory]
     [InlineData("upload")]
     [InlineData("Upload")]

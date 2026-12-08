@@ -101,7 +101,11 @@ public static class GdkNetPackageMetadata
             if (key == "GdkNetTelemetry") telemetry = value;
             if (key == "GdkNetTelemetryUpload") upload = value;
         }
-        return new[] { telemetry, upload };
+        return new[]
+        {
+            telemetry == null ? null : telemetry.ToLowerInvariant(),
+            upload == null ? null : upload.ToLowerInvariant()
+        };
     }
 
     public static void CheckPdb(Stream input, Stream assemblyInput)
