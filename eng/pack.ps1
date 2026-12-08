@@ -24,16 +24,18 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+$requestedFrameworks = @()
 $project = Join-Path $PSScriptRoot '..\src\GDK.Net\GDK.Net.csproj'
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 $properties = @("-p:Configuration=$Configuration", '-p:ContinuousIntegrationBuild=true')
 if ($Version) {
     $properties += "-p:Version=$Version"
 }
-if ($TargetFrameworks) {
+if ($PSBoundParameters.ContainsKey('TargetFrameworks')) {
     # 'pwsh -File' gives one comma-separated string, so split it here.
-    $TargetFrameworks = @($TargetFrameworks -split '[,;]' | ForEach-Object Trim | Where-Object { $_ })
-    $properties += '-p:GdkNetTargetFrameworks=' + ($TargetFrameworks -join '%3B')
+    $requestedFrameworks = @($TargetFrameworks -split '[,;]' | ForEach-Object Trim | Where-Object { $_ })
+    if ($requestedFrameworks.Count -eq 0) { throw 'TargetFrameworks must name at least one framework.' }
+    $properties += '-p:GdkNetTargetFrameworks=' + ($requestedFrameworks -join '%3B')
 }
 
 $evaluated = & dotnet msbuild $project -nologo -getProperty:PackageVersion -getProperty:TargetFrameworks @properties
@@ -46,8 +48,8 @@ if ($packageVersion -cnotmatch '^\d+\.\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?(?:\
     throw "Invalid evaluated PackageVersion '$packageVersion'. Set -Version to a NuGet version."
 }
 $packageFrameworks = @($evaluated.TargetFrameworks -split ';' | Where-Object { $_ })
-if ($TargetFrameworks -and (Compare-Object $TargetFrameworks $packageFrameworks)) {
-    throw "GDK.Net does not support all of -TargetFrameworks '$($TargetFrameworks -join ',')'. Of these, it supports only: $($packageFrameworks -join ',')."
+if ($requestedFrameworks -and (Compare-Object $requestedFrameworks $packageFrameworks)) {
+    throw "GDK.Net does not support all of -TargetFrameworks '$($requestedFrameworks -join ',')'. Of these, it supports only: $($packageFrameworks -join ',')."
 }
 
 $arguments = @('pack', $project, '--configuration', $Configuration, '--output', $output) + $properties

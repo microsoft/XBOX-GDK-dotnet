@@ -183,6 +183,17 @@ public sealed class NuGetPackageTests : IDisposable
         Assert.Empty(Directory.GetDirectories(_directory, ".pack-*"));
     }
 
+    [Theory]
+    [InlineData(";")]
+    [InlineData(" , ")]
+    public async Task PackRejectsEmptyFrameworkOverride(string frameworks)
+    {
+        var result = await RunScript("pack.ps1", "-OutputDirectory", _directory, "-NoBuild", "-TargetFrameworks", frameworks);
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains("TargetFrameworks must name at least one framework", result.Output);
+        Assert.Empty(Directory.GetFiles(_directory, "*.nupkg"));
+    }
+
     private static string[] LibFolders(string archivePath)
     {
         using ZipArchive archive = ZipFile.OpenRead(archivePath);
