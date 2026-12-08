@@ -124,4 +124,19 @@ public sealed class TelemetryEventTests
             XboxTitleId = "1234ABCD",
             PlayFabTitleId = "AB12C",
         };
+
+    [Fact]
+    public void TitleIdSlotKeepsLastNonEmptyId()
+    {
+        var slot = new TitleIdSlot();
+        Assert.Equal(string.Empty, slot.Value);
+
+        slot.Note("AB12C");
+        slot.Note(null);
+        slot.Note(string.Empty);
+        Assert.Equal("AB12C", slot.Value);
+
+        slot.Note("DE34F");
+        Assert.Equal("DE34F", slot.Value);
+    }
 }

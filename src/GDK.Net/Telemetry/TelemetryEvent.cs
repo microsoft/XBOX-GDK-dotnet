@@ -69,6 +69,25 @@ internal sealed class InitializationMetadata
     public string PlayFabTitleId { get; init; } = string.Empty;
 }
 
+/// <summary>
+/// The last title ID the title gave to a successful PlayFab call. Read when an event is built, so
+/// an ID given after that event is absent from it. Local evidence only: never serialized.
+/// </summary>
+internal sealed class TitleIdSlot
+{
+    private string _value = string.Empty;
+
+    public string Value => System.Threading.Volatile.Read(ref _value);
+
+    public void Note(string? titleId)
+    {
+        if (!string.IsNullOrEmpty(titleId))
+        {
+            System.Threading.Volatile.Write(ref _value, titleId!);
+        }
+    }
+}
+
 internal static class TelemetryEvent
 {
     internal const string SuppressionVariable = "GDK_NET_SUPPRESS_TELEMETRY";

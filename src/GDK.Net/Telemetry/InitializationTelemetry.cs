@@ -18,15 +18,25 @@ internal static class InitializationTelemetry
     // Set by GameRuntime.Initialize so the PlayFab event uses the same development evidence.
     private static volatile bool _initializedWithOptions;
 
+    // PFInitialize takes no title ID, so the ID comes from the PlayFab calls that do take one.
+    private static readonly TitleIdSlot PlayFabTitleId = new();
+
     /// <summary>Called after a successful <c>GameRuntime.Initialize</c>. Never throws.</summary>
     internal static void RecordGameRuntime(bool initializedWithOptions)
     {
         _initializedWithOptions = initializedWithOptions;
-        Record(TelemetryEvent.GameRuntimeComponentId);
+        Record(TelemetryEvent.GameRuntimeComponentId, playFabTitleId: string.Empty);
     }
 
     /// <summary>Called after a successful <c>PlayFabRuntime.Initialize</c>. Never throws.</summary>
-    internal static void RecordPlayFab() => Record(TelemetryEvent.PlayFabComponentId);
+    internal static void RecordPlayFab() =>
+        Record(TelemetryEvent.PlayFabComponentId, PlayFabTitleId.Value);
+
+    /// <summary>
+    /// Called after a successful PlayFab call that takes the title ID (service config, Multiplayer,
+    /// Party, Party Xbox Live). Does not send an event. Never throws.
+    /// </summary>
+    internal static void NotePlayFabTitleId(string titleId) => PlayFabTitleId.Note(titleId);
 
     /// <summary>Called last in <c>GameRuntime.Dispose</c>. Never throws.</summary>
     internal static void Shutdown()
@@ -65,7 +75,7 @@ internal static class InitializationTelemetry
         }
     }
 
-    private static void Record(string componentId)
+    private static void Record(string componentId, string playFabTitleId)
     {
         try
         {
@@ -94,10 +104,7 @@ internal static class InitializationTelemetry
                 GamingRuntimeVersion = ReadGamingRuntimeVersion(),
                 GdkBuildSdkVersion = TelemetryBuildInfo.GdkEdition,
                 XboxTitleId = ReadXboxTitleId(),
-
-                // PlayFabRuntime.Initialize takes no title ID: it is known only to the
-                // PlayFabServiceConfig a title creates later, so it is absent at event time.
-                PlayFabTitleId = string.Empty,
+                PlayFabTitleId = playFabTitleId,
             };
 
             string? json = TelemetryEvent.ToJson(metadata);

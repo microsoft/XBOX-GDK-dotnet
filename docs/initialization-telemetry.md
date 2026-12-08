@@ -57,10 +57,23 @@ The library omits an optional version that is not 1 to 4 dot-separated numbers, 
 than 32 characters. The event does not contain user identities, device identifiers, file paths,
 project names, or game content.
 
-The library also reads the Xbox title ID (`XGameGetXboxTitleId()`) and keeps a field for the
-PlayFab title ID. Schema 1.0.0 does not contain these fields, so the library does **not** put them
-in the event. The preview shows only whether each ID is present. `PlayFabRuntime.Initialize` does
-not receive a PlayFab title ID, so that ID is always absent.
+The library also collects the Xbox title ID (`XGameGetXboxTitleId()`) and the PlayFab title ID.
+Schema 1.0.0 does not contain these fields, so the library does **not** put them in the event. The
+preview shows only whether each ID is present. The library keeps the IDs in memory only.
+
+`PlayFabRuntime.Initialize` does not receive a PlayFab title ID. The library collects the PlayFab
+title ID when the title gives it to one of these calls:
+
+- `new PlayFabServiceConfig(apiEndpoint, titleId)`
+- `PlayFabMultiplayer.Initialize(titleId)`
+- `PartyManager.Initialize(titleId)`
+- `PartyXblManager.Initialize(party, titleId)`
+
+The library keeps the last ID that one of these calls accepted. It reads the ID when it builds the
+`gdk_net_playfab` event. It does not wait for an ID and does not change when it records the event.
+A title usually calls `PlayFabRuntime.Initialize` before these calls, so the preview usually shows
+the PlayFab title ID as absent. If the title initializes PlayFab again after one of these calls, the
+preview shows the ID as present.
 
 ## How to stop telemetry
 
@@ -85,21 +98,27 @@ contain no telemetry code.
 and calls it through function pointers:
 
 1. It uses `Microsoft.Xbox.Telemetry.dll` if the process already loaded it.
-2. Then it looks in the application folder (`AppContext.BaseDirectory`).
-3. Then it looks in `runtimes\win-x64\native\` under the application folder.
+2. Then it looks in the folder of `GDK.Net.dll`. In a single-file or NativeAOT application, the
+   library is part of the application, so the library skips this step.
+3. Then it looks in the application folder (`AppContext.BaseDirectory`).
+
+In each folder, it also looks in the `runtimes\win-x64\native\` subfolder. It loads the client by
+its full path, so the CRT forwarders load from the same folder.
 
 If it cannot find the client, it does not send the event and the title continues. This is the
 result on console, on `arm64`, and for public builds. The library never unloads the client.
 
-All target frameworks use the same `LoadLibraryExW` and `GetProcAddress` path, which is the same
-design as the Godot addons. The code uses no reflection and no COM interop marshalling, so it is
-NativeAOT-safe.
+On `net8.0` and `net10.0`, the library uses `NativeLibrary.TryLoad` and
+`NativeLibrary.TryGetExport`. `netstandard2.0` does not have `NativeLibrary`, so that target uses
+`LoadLibraryExW` and `GetProcAddress` with the same search flags. The code uses no reflection and
+no COM interop marshalling, so it is NativeAOT-safe.
 
 The client allows one live log manager in each process. The library uses the process-wide mutex
 `Local\Microsoft.Gaming.GDKMiddleware.Telemetry.<pid>`, the same name as the Godot addons, so the
 two components do not use the client at the same time. If it cannot get the mutex in 5 seconds, it
-drops the event. `GameRuntime.Dispose` stops the upload thread. It waits for the thread for the same
-time as the other runtime teardown waits.
+drops the event. `GameRuntime.Dispose` stops the upload thread last and waits until the thread
+ends, as the Godot addons do. The thread sends or drops each event that is in the queue before it
+ends.
 
 ## Build contract
 

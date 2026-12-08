@@ -305,7 +305,7 @@ public sealed class GameRuntime : IDisposable
         Native.XGameRuntimeUninitialize();
 
 #if GDK_NET_TELEMETRY
-        // Last, and bounded: queued initialization events drain on their own worker thread.
+        // Last: joins the worker, so queued initialization events are sent or dropped first.
         Telemetry.InitializationTelemetry.Shutdown();
 #endif
     }

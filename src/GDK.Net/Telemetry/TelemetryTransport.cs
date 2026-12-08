@@ -2,13 +2,18 @@
 // client. Compiled only when GdkNetTelemetryUpload=true. See docs/initialization-telemetry.md.
 //
 // The client is reached through its raw WinRT ABI. Nothing here imports the client or combase:
-// both are loaded on the worker thread with LoadLibraryExW and every entry point is a function
-// pointer from GetProcAddress, on every target framework. GDK.Net therefore still loads where the
-// client is absent (console, arm64), and nothing happens until the first eligible event. There is
-// no COM interop marshalling, so the code stays NativeAOT- and trim-safe.
+// both are loaded on the worker thread, and every entry point is a function pointer. net8.0 and
+// net10.0 use NativeLibrary.TryLoad and NativeLibrary.TryGetExport. netstandard2.0 has no
+// NativeLibrary, so it uses LoadLibraryExW and GetProcAddress with the same search flags. GDK.Net
+// therefore still loads where the client is absent (console, arm64), and nothing happens until
+// the first eligible event. There is no COM interop marshalling, so the code stays NativeAOT- and
+// trim-safe.
 
 using System;
 using System.Collections.Generic;
+#if NET
+using System.Diagnostics.CodeAnalysis;
+#endif
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -39,10 +44,6 @@ internal static unsafe partial class TelemetryTransport
     private const int ClientAllowEventNamespaceSlot = 16;
 
     private const uint CoinitMultithreaded = 0x0;
-    private const uint LoadLibrarySearchDllLoadDir = 0x00000100;
-    private const uint LoadLibrarySearchApplicationDir = 0x00000200;
-    private const uint LoadLibrarySearchSystem32 = 0x00000800;
-    private const uint LoadLibrarySearchDefaultDirs = 0x00001000;
 
     private static readonly object Gate = new();
     private static readonly Queue<string> Pending = new();
@@ -80,8 +81,8 @@ internal static unsafe partial class TelemetryTransport
     }
 
     /// <summary>
-    /// Drains the queue and joins the worker. The join is bounded by
-    /// <see cref="RuntimeLifetime.TeardownTimeout"/> so <c>GameRuntime.Dispose</c> never wedges.
+    /// Drains the queue and joins the worker, as the Godot addons do. Each send is bounded by the
+    /// process lock timeout, so the join ends when the queued events are sent or dropped.
     /// Never throws.
     /// </summary>
     internal static void Shutdown()
@@ -96,10 +97,7 @@ internal static unsafe partial class TelemetryTransport
                 Monitor.Pulse(Gate);
             }
 
-            if (worker is not null && !worker.Join(RuntimeLifetime.TeardownTimeout))
-            {
-                InitializationTelemetry.DebugOutput("Telemetry worker did not stop in time; continuing shutdown.");
-            }
+            worker?.Join();
 
             lock (Gate)
             {
@@ -176,7 +174,7 @@ internal static unsafe partial class TelemetryTransport
         // The client wraps a process-wide 1DS LogManager and allows one live instance. Other
         // GDK middleware in the same process (for example the Godot addons) uses this same name.
         string lockName = "Local\\Microsoft.Gaming.GDKMiddleware.Telemetry." +
-            Kernel32.GetCurrentProcessId().ToString(CultureInfo.InvariantCulture);
+            ProcessId().ToString(CultureInfo.InvariantCulture);
         using var processLock = new Mutex(false, lockName);
         bool held;
         try
@@ -213,7 +211,7 @@ internal static unsafe partial class TelemetryTransport
             return false;
         }
 
-        var getFactory = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr*, int>)Kernel32.GetProcAddress(
+        var getFactory = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr*, int>)Export(
             module, "DllGetActivationFactory");
         if (getFactory == null)
         {
@@ -271,8 +269,9 @@ internal static unsafe partial class TelemetryTransport
     }
 
     // Reuse a client that is already loaded so the process has one LogManager. Otherwise load the
-    // copy in the application directory, or in the runtimes\win-x64\native folder that a
-    // RID-neutral build keeps, so its CRT forwarders resolve from the same directory.
+    // copy beside GDK.Net.dll, then the copy in the application directory. In each folder the
+    // runtimes\win-x64\native subfolder that a RID-neutral build keeps is also searched. The client
+    // is loaded by full path, so its CRT forwarders resolve from the same folder.
     // The module is never freed: the client's transport threads may outlive Shutdown.
     private static IntPtr ClientModule()
     {
@@ -282,26 +281,31 @@ internal static unsafe partial class TelemetryTransport
             return loaded;
         }
 
-        string baseDirectory = AppContext.BaseDirectory;
-        foreach (string path in new[]
+        foreach (string directory in new[] { AssemblyDirectory(), AppContext.BaseDirectory })
         {
-            Path.Combine(baseDirectory, ClientDll),
-            Path.Combine(baseDirectory, "runtimes", "win-x64", "native", ClientDll),
-        })
-        {
-            if (File.Exists(path))
+            if (directory.Length == 0)
             {
-                IntPtr module = Kernel32.LoadLibraryExW(
-                    path, IntPtr.Zero, LoadLibrarySearchDllLoadDir | LoadLibrarySearchDefaultDirs);
-                if (module != IntPtr.Zero)
+                continue;
+            }
+
+            foreach (string path in new[]
+            {
+                Path.Combine(directory, ClientDll),
+                Path.Combine(directory, "runtimes", "win-x64", "native", ClientDll),
+            })
+            {
+                if (File.Exists(path))
                 {
-                    return module;
+                    IntPtr module = LoadFromPath(path);
+                    if (module != IntPtr.Zero)
+                    {
+                        return module;
+                    }
                 }
             }
         }
 
-        return Kernel32.LoadLibraryExW(
-            ClientDll, IntPtr.Zero, LoadLibrarySearchApplicationDir | LoadLibrarySearchSystem32);
+        return IntPtr.Zero;
     }
 
     private static void Release(IntPtr unknown)
@@ -330,10 +334,10 @@ internal static unsafe partial class TelemetryTransport
 
         private Combase(IntPtr module)
         {
-            _coInitializeEx = (delegate* unmanaged[Stdcall]<void*, uint, int>)Kernel32.GetProcAddress(module, "CoInitializeEx");
-            _coUninitialize = (delegate* unmanaged[Stdcall]<void>)Kernel32.GetProcAddress(module, "CoUninitialize");
-            _windowsCreateString = (delegate* unmanaged[Stdcall]<char*, uint, IntPtr*, int>)Kernel32.GetProcAddress(module, "WindowsCreateString");
-            _windowsDeleteString = (delegate* unmanaged[Stdcall]<IntPtr, int>)Kernel32.GetProcAddress(module, "WindowsDeleteString");
+            _coInitializeEx = (delegate* unmanaged[Stdcall]<void*, uint, int>)Export(module, "CoInitializeEx");
+            _coUninitialize = (delegate* unmanaged[Stdcall]<void>)Export(module, "CoUninitialize");
+            _windowsCreateString = (delegate* unmanaged[Stdcall]<char*, uint, IntPtr*, int>)Export(module, "WindowsCreateString");
+            _windowsDeleteString = (delegate* unmanaged[Stdcall]<IntPtr, int>)Export(module, "WindowsDeleteString");
         }
 
         private bool IsComplete =>
@@ -345,7 +349,7 @@ internal static unsafe partial class TelemetryTransport
             IntPtr module = Kernel32.GetModuleHandleW("combase.dll");
             if (module == IntPtr.Zero)
             {
-                module = Kernel32.LoadLibraryExW("combase.dll", IntPtr.Zero, LoadLibrarySearchSystem32);
+                module = LoadFromPath(Path.Combine(Environment.SystemDirectory, "combase.dll"));
             }
 
             combase = module == IntPtr.Zero ? default : new Combase(module);
@@ -374,24 +378,57 @@ internal static unsafe partial class TelemetryTransport
         }
     }
 
-#if NET7_0_OR_GREATER
+#if NET
+
+    // An absolute path with LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS:
+    // dependencies resolve from the DLL's own folder, never from the current directory or PATH.
+    private static IntPtr LoadFromPath(string path) =>
+        NativeLibrary.TryLoad(
+            path,
+            typeof(TelemetryTransport).Assembly,
+            DllImportSearchPath.UseDllDirectoryForDependencies | DllImportSearchPath.SafeDirectories,
+            out IntPtr module)
+            ? module
+            : IntPtr.Zero;
+
+    private static IntPtr Export(IntPtr module, string name) =>
+        NativeLibrary.TryGetExport(module, name, out IntPtr address) ? address : IntPtr.Zero;
+
+    private static uint ProcessId() => (uint)Environment.ProcessId;
+
+    [UnconditionalSuppressMessage(
+        "SingleFile",
+        "IL3000:Avoid accessing Assembly file path when publishing as a single file",
+        Justification = "An empty location (single-file or NativeAOT) skips this folder. In those layouts the library is part of the application, whose directory is searched next.")]
+    private static string AssemblyDirectory()
+    {
+        string location = typeof(TelemetryTransport).Assembly.Location;
+        return location.Length == 0 ? string.Empty : Path.GetDirectoryName(location) ?? string.Empty;
+    }
 
     private static partial class Kernel32
     {
         [LibraryImport("kernel32.dll", StringMarshalling = StringMarshalling.Utf16)]
         internal static partial IntPtr GetModuleHandleW(string moduleName);
-
-        [LibraryImport("kernel32.dll", StringMarshalling = StringMarshalling.Utf16)]
-        internal static partial IntPtr LoadLibraryExW(string fileName, IntPtr file, uint flags);
-
-        [LibraryImport("kernel32.dll", StringMarshalling = StringMarshalling.Utf8)]
-        internal static partial IntPtr GetProcAddress(IntPtr module, string procName);
-
-        [LibraryImport("kernel32.dll")]
-        internal static partial uint GetCurrentProcessId();
     }
 
 #else
+
+    private const uint LoadLibrarySearchDllLoadDir = 0x00000100;
+    private const uint LoadLibrarySearchDefaultDirs = 0x00001000;
+
+    private static IntPtr LoadFromPath(string path) =>
+        Kernel32.LoadLibraryExW(path, IntPtr.Zero, LoadLibrarySearchDllLoadDir | LoadLibrarySearchDefaultDirs);
+
+    private static IntPtr Export(IntPtr module, string name) => Kernel32.GetProcAddress(module, name);
+
+    private static uint ProcessId() => Kernel32.GetCurrentProcessId();
+
+    private static string AssemblyDirectory()
+    {
+        string location = typeof(TelemetryTransport).Assembly.Location;
+        return string.IsNullOrEmpty(location) ? string.Empty : Path.GetDirectoryName(location) ?? string.Empty;
+    }
 
     private static class Kernel32
     {
