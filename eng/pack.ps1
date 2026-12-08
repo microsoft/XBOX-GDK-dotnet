@@ -7,6 +7,9 @@
     or compilation. It rejects artifacts whose compiled telemetry settings do not match the
     requested settings. A version override then changes package metadata, not the existing assemblies.
 
+    -TargetFrameworks packs only the given frameworks (MSBuild property GdkNetTargetFrameworks).
+    The package check expects exactly the lib/ folders of the frameworks that MSBuild evaluates.
+
     -Telemetry and -TelemetryUpload set the GdkNetTelemetry and GdkNetTelemetryUpload MSBuild
     properties; -XboxTelemetryDir sets GdkNetXboxTelemetryDir. The script reads the evaluated
     GdkNetTelemetry value back, so an environment variable also works, and verifies the package in
@@ -20,6 +23,8 @@ param(
     [string] $Version,
     [ValidateNotNullOrEmpty()]
     [string] $OutputDirectory = (Join-Path $PSScriptRoot '..\artifacts\nuget'),
+    [ValidateNotNullOrEmpty()]
+    [string[]] $TargetFrameworks,
     [switch] $NoBuild,
     [switch] $Telemetry,
     [switch] $TelemetryUpload,
@@ -30,11 +35,18 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+$requestedFrameworks = @()
 $project = Join-Path $PSScriptRoot '..\src\GDK.Net\GDK.Net.csproj'
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 $properties = @("-p:Configuration=$Configuration", '-p:ContinuousIntegrationBuild=true')
 if ($Version) {
     $properties += "-p:Version=$Version"
+}
+if ($PSBoundParameters.ContainsKey('TargetFrameworks')) {
+    # 'pwsh -File' gives one comma-separated string, so split it here.
+    $requestedFrameworks = @($TargetFrameworks -split '[,;]' | ForEach-Object Trim | Where-Object { $_ })
+    if ($requestedFrameworks.Count -eq 0) { throw 'TargetFrameworks must name at least one framework.' }
+    $properties += '-p:GdkNetTargetFrameworks=' + ($requestedFrameworks -join '%3B')
 }
 if ($Telemetry) {
     $properties += '-p:GdkNetTelemetry=true'
@@ -46,25 +58,23 @@ if ($XboxTelemetryDir) {
     $properties += "-p:GdkNetXboxTelemetryDir=$([IO.Path]::GetFullPath($XboxTelemetryDir))"
 }
 
-$packageVersion = & dotnet msbuild $project -nologo -getProperty:PackageVersion @properties
+$evaluated = & dotnet msbuild $project -nologo -getProperty:PackageVersion -getProperty:TargetFrameworks `
+    -getProperty:GdkNetTelemetry -getProperty:GdkNetTelemetryUpload @properties
 if ($LASTEXITCODE -ne 0) {
-    throw "Cannot read PackageVersion from '$project' (dotnet exit code $LASTEXITCODE)."
+    throw "Cannot read the package properties from '$project' (dotnet exit code $LASTEXITCODE)."
 }
-$packageVersion = ($packageVersion -join "`n").Trim()
+$evaluated = ($evaluated -join "`n" | ConvertFrom-Json).Properties
+$packageVersion = $evaluated.PackageVersion.Trim()
 if ($packageVersion -cnotmatch '^\d+\.\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') {
     throw "Invalid evaluated PackageVersion '$packageVersion'. Set -Version to a NuGet version."
 }
+$packageFrameworks = @($evaluated.TargetFrameworks -split ';' | Where-Object { $_ })
+if ($requestedFrameworks -and (Compare-Object $requestedFrameworks $packageFrameworks)) {
+    throw "GDK.Net does not support all of -TargetFrameworks '$($requestedFrameworks -join ',')'. Of these, it supports only: $($packageFrameworks -join ',')."
+}
 
-$telemetryEnabled = & dotnet msbuild $project -nologo -getProperty:GdkNetTelemetry @properties
-if ($LASTEXITCODE -ne 0) {
-    throw "Cannot read GdkNetTelemetry from '$project' (dotnet exit code $LASTEXITCODE)."
-}
-$telemetryEnabled = ($telemetryEnabled -join "`n").Trim().ToLowerInvariant()
-$telemetryUploadEnabled = & dotnet msbuild $project -nologo -getProperty:GdkNetTelemetryUpload @properties
-if ($LASTEXITCODE -ne 0) {
-    throw "Cannot read GdkNetTelemetryUpload from '$project' (dotnet exit code $LASTEXITCODE)."
-}
-$telemetryUploadEnabled = ($telemetryUploadEnabled -join "`n").Trim().ToLowerInvariant()
+$telemetryEnabled = $evaluated.GdkNetTelemetry.Trim().ToLowerInvariant()
+$telemetryUploadEnabled = $evaluated.GdkNetTelemetryUpload.Trim().ToLowerInvariant()
 $telemetryMode = if ($telemetryEnabled -eq 'true') { 'upload' } else { 'off' }
 
 $arguments = @('pack', $project, '--configuration', $Configuration, '--output', $output) + $properties
@@ -92,7 +102,7 @@ try {
         throw "Missing symbol package '$symbols'. Build with portable PDBs and IncludeSymbols=true."
     }
     & (Join-Path $PSScriptRoot 'verify-package.ps1') -PackagePath $package.FullName -ExpectedVersion $packageVersion `
-        -TelemetryMode $telemetryMode -ExpectedGdkNetTelemetry $telemetryEnabled `
+        -TargetFrameworks $packageFrameworks -TelemetryMode $telemetryMode -ExpectedGdkNetTelemetry $telemetryEnabled `
         -ExpectedGdkNetTelemetryUpload $telemetryUploadEnabled
     foreach ($path in @($package.FullName, $symbols)) {
         $destination = Join-Path $output ([IO.Path]::GetFileName($path))

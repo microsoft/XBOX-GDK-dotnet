@@ -16,6 +16,11 @@ public sealed class NuGetPackageTests : IDisposable
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "GdkNetPackageTests-" + Guid.NewGuid().ToString("N"));
     private static readonly string[] Frameworks = ["net8.0", "net10.0", "netstandard2.0"];
+    private static readonly string[] OverrideFrameworks = ["net10.0", "netstandard2.0"];
+    // MSBuild reads environment variables as properties, so a run with GdkNetTargetFrameworks set builds fewer frameworks.
+    private static readonly string[] BuildFrameworks = Environment.GetEnvironmentVariable("GdkNetTargetFrameworks") is { Length: > 0 } filter
+        ? Frameworks.Where(tfm => filter.Split(';', ',').Select(s => s.Trim()).Contains(tfm)).ToArray()
+        : Frameworks;
     private const string FixtureVersion = "2604.4.0-ci.123";
     private static readonly string[] TelemetryFiles =
         ["Microsoft.Xbox.Telemetry.dll", "msvcp140_app.dll", "vcruntime140_app.dll", "vcruntime140_1_app.dll"];
@@ -35,8 +40,37 @@ public sealed class NuGetPackageTests : IDisposable
         Assert.Equal("GDK.Net", json.RootElement.GetProperty("packageId").GetString());
         Assert.Equal(FixtureVersion, json.RootElement.GetProperty("version").GetString());
         Assert.False(json.RootElement.GetProperty("gdkRedistTargetsIncluded").GetBoolean());
-        Assert.Equal(3, json.RootElement.GetProperty("targetFrameworks").GetArrayLength());
+        Assert.Equal(Frameworks, json.RootElement.GetProperty("targetFrameworks").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal("off", json.RootElement.GetProperty("telemetryMode").GetString());
+    }
+
+    [Fact]
+    public async Task OverrideFixtureVerifiesOnlyExpectedFrameworks()
+    {
+        string package = CreateFixture(frameworks: OverrideFrameworks);
+        string report = Path.Combine(_directory, "override.json");
+        var result = await RunScript("verify-package.ps1", "-PackagePath", package,
+            "-ExpectedVersion", FixtureVersion, "-ReportPath", report, "-TargetFrameworks", "net10.0,netstandard2.0");
+        Assert.True(result.ExitCode == 0, result.Output);
+        using JsonDocument json = JsonDocument.Parse(File.ReadAllText(report));
+        Assert.Equal(OverrideFrameworks, json.RootElement.GetProperty("targetFrameworks").EnumerateArray().Select(e => e.GetString()));
+
+        var fullSet = await RunScript("verify-package.ps1", "-PackagePath", package, "-ExpectedVersion", FixtureVersion);
+        Assert.NotEqual(0, fullSet.ExitCode);
+        Assert.Contains("lib/net8.0/GDK.Net.dll", fullSet.Output);
+    }
+
+    [Fact]
+    public async Task OverrideRejectsUnexpectedFrameworkFolder()
+    {
+        string package = CreateFixture();
+        string report = Path.Combine(_directory, "unexpected.json");
+        var result = await RunScript("verify-package.ps1", "-PackagePath", package,
+            "-ExpectedVersion", FixtureVersion, "-ReportPath", report, "-TargetFrameworks", "net10.0,netstandard2.0");
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains("Unexpected lib folder 'lib/net8.0/'", result.Output);
+        using JsonDocument json = JsonDocument.Parse(File.ReadAllText(report));
+        Assert.False(json.RootElement.GetProperty("success").GetBoolean());
     }
 
     [Fact]
@@ -182,14 +216,16 @@ public sealed class NuGetPackageTests : IDisposable
         string package = Path.Combine(output, $"GDK.Net.{version}.nupkg");
         Assert.True(File.Exists(package), pack.Output);
         Assert.True(File.Exists(Path.ChangeExtension(package, ".snupkg")), pack.Output);
-        var verify = await RunScript("verify-package.ps1", "-PackagePath", package, "-ExpectedVersion", version);
+        var verify = await RunScript("verify-package.ps1", "-PackagePath", package, "-ExpectedVersion", version,
+            "-TargetFrameworks", string.Join(",", BuildFrameworks));
         Assert.True(verify.ExitCode == 0, verify.Output);
+        Assert.Equal(BuildFrameworks.Order(StringComparer.Ordinal), LibFolders(package));
         using (ZipArchive archive = ZipFile.OpenRead(package))
         {
             Assert.DoesNotContain(archive.Entries, entry => entry.FullName.EndsWith("GdkRedist.targets", StringComparison.OrdinalIgnoreCase));
         }
 
-        string[] buildFiles = Frameworks.SelectMany(tfm => new[] { "GDK.Net.dll", "GDK.Net.pdb" }
+        string[] buildFiles = BuildFrameworks.SelectMany(tfm => new[] { "GDK.Net.dll", "GDK.Net.pdb" }
             .Select(name => Path.Combine(RepositoryRoot(), "src", "GDK.Net", "bin", "Release", tfm, name))).ToArray();
         DateTime[] writeTimes = buildFiles.Select(File.GetLastWriteTimeUtc).ToArray();
         byte[][] contents = buildFiles.Select(File.ReadAllBytes).ToArray();
@@ -199,7 +235,8 @@ public sealed class NuGetPackageTests : IDisposable
         string ciPackage = Path.Combine(output, $"GDK.Net.{FixtureVersion}.nupkg");
         Assert.True(File.Exists(ciPackage), ciPack.Output);
         Assert.True(File.Exists(Path.ChangeExtension(ciPackage, ".snupkg")), ciPack.Output);
-        var ciVerify = await RunScript("verify-package.ps1", "-PackagePath", ciPackage, "-ExpectedVersion", FixtureVersion);
+        var ciVerify = await RunScript("verify-package.ps1", "-PackagePath", ciPackage, "-ExpectedVersion", FixtureVersion,
+            "-TargetFrameworks", string.Join(",", BuildFrameworks));
         Assert.True(ciVerify.ExitCode == 0, ciVerify.Output);
         for (int i = 0; i < buildFiles.Length; i++)
         {
@@ -218,9 +255,24 @@ public sealed class NuGetPackageTests : IDisposable
             "-Version", mismatchedVersion, "-OutputDirectory", output, "-NoBuild",
             "-Telemetry", "-TelemetryUpload", "-XboxTelemetryDir", telemetryRoot);
         Assert.NotEqual(0, mismatchedPack.ExitCode);
-        Assert.Contains("GdkNetTelemetry in 'lib/net8.0/GDK.Net.dll' is 'false'; expected 'true'",
+        Assert.Contains($"GdkNetTelemetry in 'lib/{BuildFrameworks[0]}/GDK.Net.dll' is 'false'; expected 'true'",
             mismatchedPack.Output, StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(output, $"GDK.Net.{mismatchedVersion}.nupkg")));
+    }
+
+    [Fact]
+    public async Task PackWithFrameworkOverrideShipsOnlyThoseFrameworks()
+    {
+        string output = Path.Combine(_directory, "override packages");
+        var pack = await RunScript("pack.ps1", "-OutputDirectory", output, "-TargetFrameworks", "net10.0,netstandard2.0");
+        Assert.True(pack.ExitCode == 0, pack.Output);
+        string package = Directory.GetFiles(output, "*.nupkg").Single();
+        Assert.Equal(OverrideFrameworks, LibFolders(package));
+        Assert.Equal(OverrideFrameworks, LibFolders(Path.ChangeExtension(package, ".snupkg")));
+        using JsonDocument assets = JsonDocument.Parse(File.ReadAllText(
+            Path.Combine(RepositoryRoot(), "src", "GDK.Net", "obj", "project.assets.json")));
+        Assert.Equal(OverrideFrameworks, assets.RootElement.GetProperty("targets").EnumerateObject()
+            .Select(target => target.Name.Split('/')[0]).Order(StringComparer.Ordinal));
     }
 
     [Fact]
@@ -234,8 +286,27 @@ public sealed class NuGetPackageTests : IDisposable
         Assert.Empty(Directory.GetDirectories(_directory, ".pack-*"));
     }
 
-    private string CreateFixture(string? defect = null)
+    [Theory]
+    [InlineData(";")]
+    [InlineData(" , ")]
+    public async Task PackRejectsEmptyFrameworkOverride(string frameworks)
     {
+        var result = await RunScript("pack.ps1", "-OutputDirectory", _directory, "-NoBuild", "-TargetFrameworks", frameworks);
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains("TargetFrameworks must name at least one framework", result.Output);
+        Assert.Empty(Directory.GetFiles(_directory, "*.nupkg"));
+    }
+
+    private static string[] LibFolders(string archivePath)
+    {
+        using ZipArchive archive = ZipFile.OpenRead(archivePath);
+        return archive.Entries.Where(entry => entry.FullName.StartsWith("lib/", StringComparison.Ordinal))
+            .Select(entry => entry.FullName.Split('/')[1]).Distinct().Order(StringComparer.Ordinal).ToArray();
+    }
+
+    private string CreateFixture(string? defect = null, string[]? frameworks = null)
+    {
+        frameworks ??= Frameworks;
         string package = Path.Combine(_directory, $"GDK.Net.{FixtureVersion}.nupkg");
         string symbols = Path.ChangeExtension(package, ".snupkg");
         byte[] assembly = File.ReadAllBytes(typeof(GameRuntime).Assembly.Location);
@@ -245,7 +316,7 @@ public sealed class NuGetPackageTests : IDisposable
             AddText(archive, "GDK.Net.nuspec", Nuspec(
                 defect == "version" ? "2604.4.0" : FixtureVersion, defect));
             if (defect != "readme") AddText(archive, "README.md", "# GDK.Net");
-            foreach (string tfm in Frameworks)
+            foreach (string tfm in frameworks)
             {
                 if (defect != "dll" || tfm != "net8.0")
                 {
@@ -284,7 +355,7 @@ public sealed class NuGetPackageTests : IDisposable
         {
             using ZipArchive archive = ZipFile.Open(symbols, ZipArchiveMode.Create);
             AddText(archive, "GDK.Net.nuspec", Nuspec(defect == "symbol-version" ? "2604.4.0" : FixtureVersion));
-            foreach (string tfm in Frameworks)
+            foreach (string tfm in frameworks)
             {
                 if (defect != "pdb" || tfm != "netstandard2.0")
                 {

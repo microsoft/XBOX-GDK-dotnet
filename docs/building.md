@@ -51,6 +51,38 @@ The solution is `GDK.Net.slnx`. `src/GDK.Net/GDK.Net.csproj` multi-targets
 `net8.0;net10.0;netstandard2.0`, so a single build compiles three times: see
 [`architecture.md`](architecture.md) for what actually differs between them.
 
+### Leave out a target framework
+
+An official build can leave out a .NET version that is out of support, for example when its
+build policy does not accept an end-of-life runtime. The repository continues to support all of
+its target frameworks. Use this override only for that build.
+
+Set the MSBuild property `GdkNetTargetFrameworks` to the frameworks to keep. `Directory.Build.targets`
+applies it to each multi-target project in `GDK.Net.slnx`. Each project keeps only the frameworks
+that it supports and that are in the list. Restore then does not resolve assets for the other
+frameworks. When the property is empty, nothing changes. If a project supports none of the
+frameworks, the build stops with an error. `tests/GDK.Net.Tests` has one target framework, so the
+override does not change it.
+
+Escape the `;` as `%3B`. This form works in PowerShell and in `cmd.exe`:
+
+```powershell
+dotnet restore GDK.Net.slnx -p:GdkNetTargetFrameworks=net10.0%3Bnetstandard2.0
+dotnet build GDK.Net.slnx -c Release --no-restore -p:GdkNetTargetFrameworks=net10.0%3Bnetstandard2.0
+dotnet test GDK.Net.slnx -c Release --no-build -p:GdkNetTargetFrameworks=net10.0%3Bnetstandard2.0
+```
+
+MSBuild also reads environment variables as properties. The NuGet package tests start new
+`dotnet pack` commands, and a `-p:` value does not go to them. Thus, to run the full test suite
+without a framework, also set the environment variable. In the variable, use a plain `;`:
+
+```powershell
+$env:GdkNetTargetFrameworks = 'net10.0;netstandard2.0'
+```
+
+To pack and check the package with the same frameworks, see
+[The NuGet package](#the-nuget-package).
+
 ### Warnings are errors
 
 `Directory.Build.props` sets `TreatWarningsAsErrors=true` for every project in the repo. This is
@@ -151,9 +183,9 @@ pwsh eng/verify-package.ps1 -PackagePath artifacts\nuget\GDK.Net.2604.4.0.nupkg
 The public script contracts are:
 
 ```text
-eng/pack.ps1 [-Configuration Release] [-Version <string>] [-OutputDirectory <path>] [-NoBuild]
+eng/pack.ps1 [-Configuration Release] [-Version <string>] [-OutputDirectory <path>] [-TargetFrameworks <string[]>] [-NoBuild]
              [-Telemetry] [-TelemetryUpload] [-XboxTelemetryDir <path>]
-eng/verify-package.ps1 -PackagePath <nupkg> [-ExpectedVersion <string>] [-ReportPath <json>]
+eng/verify-package.ps1 -PackagePath <nupkg> [-ExpectedVersion <string>] [-ReportPath <json>] [-TargetFrameworks <string[]>]
                        [-TelemetryMode off|upload]
 ```
 
@@ -179,9 +211,25 @@ version only. Assembly versions and Source Link data remain those of the prior b
 from the same source revision before packing. Without `-NoBuild`, `-Version` also applies to
 the build.
 
+`pack.ps1 -TargetFrameworks` sets `GdkNetTargetFrameworks` (see
+[Leave out a target framework](#leave-out-a-target-framework)). Each value must be a framework
+of the library. Otherwise the script stops. `pack.ps1` gives the frameworks that MSBuild
+calculates to the package check. To pack and check a package without `net8.0`:
+
+```powershell
+pwsh eng/pack.ps1 -TargetFrameworks net10.0,netstandard2.0 -OutputDirectory artifacts\nuget
+pwsh eng/verify-package.ps1 -PackagePath artifacts\nuget\GDK.Net.2604.4.0.nupkg `
+    -TargetFrameworks net10.0,netstandard2.0 -ReportPath artifacts\nuget\verification.json
+```
+
+With `-NoBuild`, build the same frameworks first, with the same override.
+
 `verify-package.ps1` checks the package ID and version, a nonempty managed `GDK.Net.dll` and
-XML documentation under each of `lib/net8.0`, `lib/net10.0` and `lib/netstandard2.0`, the MIT
+XML documentation under each expected `lib/<framework>` folder, the MIT
 license expression, the included README, and the public git repository URL and commit SHA.
+`-TargetFrameworks` sets the expected frameworks. The default is `net8.0`, `net10.0` and
+`netstandard2.0`. Each archive must contain exactly the expected `lib/` folders. The verifier
+rejects all other `lib/` folders.
 It reads the pinned `GdkEdition` from each assembly without loading or running it.
 The adjacent `.snupkg` must have the same ID and version and a matching portable PDB for each
 target. The verifier compares each PDB ID with the assembly's debug directory.
@@ -202,8 +250,8 @@ runtime files. The MSIXVC title scripts remain separate and still require an ins
 
 The verifier exits nonzero with an error on failure. `-ReportPath` writes UTF-8 JSON on success
 or package-check failure. Report schema version 1 includes `success`, `errors`, `packagePath`,
-`symbolPackagePath`, `packageId`, `version`, `gdkEdition`, `targetFrameworks`,
-`gdkRedistTargetsIncluded`, and `telemetryMode`. An unavailable field is `null`. A report write error also stops the
+`symbolPackagePath`, `packageId`, `version`, `gdkEdition`, `targetFrameworks` (the expected
+frameworks), `gdkRedistTargetsIncluded`, and `telemetryMode`. An unavailable field is `null`. A report write error also stops the
 script. The report is pipeline evidence, not a package signature or a live-runtime test.
 
 Run the offline fixtures and real pack/verify entry-point tests with:

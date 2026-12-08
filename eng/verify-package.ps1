@@ -4,6 +4,7 @@
 .DESCRIPTION
     Exits nonzero on invalid packages. -ReportPath writes JSON evidence on success or failure.
     Reads managed metadata without loading or running the packaged assemblies.
+    -TargetFrameworks sets the exact lib/ folders that both archives must contain.
 
     -TelemetryMode off (the default) rejects the Microsoft.Xbox.Telemetry client files. Use upload
     for a GdkNetTelemetry=true build: it requires exactly the client and its three CRT forwarders
@@ -20,6 +21,8 @@ param(
     [string] $ExpectedVersion,
     [ValidateNotNullOrEmpty()]
     [string] $ReportPath,
+    [ValidateNotNullOrEmpty()]
+    [string[]] $TargetFrameworks = @('net8.0', 'net10.0', 'netstandard2.0'),
     [ValidateSet('off', 'upload')]
     [string] $TelemetryMode = 'off',
     [string] $ExpectedGdkNetTelemetry,
@@ -28,6 +31,9 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# 'pwsh -File' gives one comma-separated string, so split it here.
+$TargetFrameworks = @($TargetFrameworks -split '[,;]' | ForEach-Object Trim | Where-Object { $_ })
+if ($TargetFrameworks.Count -eq 0) { throw 'TargetFrameworks must name at least one framework.' }
 $TelemetryMode = $TelemetryMode.ToLowerInvariant()
 $ExpectedGdkNetTelemetry = if (-not [string]::IsNullOrEmpty($ExpectedGdkNetTelemetry)) {
     $ExpectedGdkNetTelemetry.ToLowerInvariant()
@@ -162,6 +168,15 @@ function Get-Asset {
     return $entry
 }
 
+function Check-LibFolders {
+    param([IO.Compression.ZipArchive] $Archive, [string[]] $Expected)
+    foreach ($entry in $Archive.Entries) {
+        if ($entry.FullName -match '^lib/([^/]+)/' -and $Matches[1] -cnotin $Expected) {
+            throw "Unexpected lib folder 'lib/$($Matches[1])/'. Expected only: $($Expected -join ', ')."
+        }
+    }
+}
+
 $telemetryFiles = @('Microsoft.Xbox.Telemetry.dll', 'msvcp140_app.dll', 'vcruntime140_app.dll', 'vcruntime140_1_app.dll')
 $telemetryEntries = @($telemetryFiles | ForEach-Object { "runtimes/win-x64/native/$_" })
 
@@ -195,7 +210,7 @@ $report = [ordered]@{
     packageId = $null
     version = $null
     gdkEdition = $null
-    targetFrameworks = @('net8.0', 'net10.0', 'netstandard2.0')
+    targetFrameworks = $TargetFrameworks
     gdkRedistTargetsIncluded = $false
     telemetryMode = $TelemetryMode
     gdkNetTelemetry = $null
@@ -220,6 +235,7 @@ try {
     try {
         $report.gdkRedistTargetsIncluded = @($package.Entries | Where-Object { $_.FullName -match '(^|/)GdkRedist\.targets$' }).Count -gt 0
         $dlls = @($report.targetFrameworks | ForEach-Object { "lib/$_/GDK.Net.dll" })
+        Check-LibFolders $package $report.targetFrameworks
         $allowedNative = if ($TelemetryMode -ieq 'upload') { $telemetryEntries } else { @() }
         Check-Entries $package $dlls $allowedNative
         foreach ($name in $allowedNative) {
@@ -293,6 +309,7 @@ try {
     try {
         $report.gdkRedistTargetsIncluded = $report.gdkRedistTargetsIncluded -or
             @($symbols.Entries | Where-Object { $_.FullName -match '(^|/)GdkRedist\.targets$' }).Count -gt 0
+        Check-LibFolders $symbols $report.targetFrameworks
         Check-Entries $symbols @()
         $symbolMetadata = Read-Nuspec $symbols
         if ((Read-Field $symbolMetadata 'id') -cne $report.packageId -or
