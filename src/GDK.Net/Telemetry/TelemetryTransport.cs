@@ -81,9 +81,7 @@ internal static unsafe partial class TelemetryTransport
     }
 
     /// <summary>
-    /// Drains the queue and joins the worker, as the Godot addons do. Each send is bounded by the
-    /// process lock timeout, so the join ends when the queued events are sent or dropped.
-    /// Never throws.
+    /// Stops the worker and waits for it for the runtime teardown timeout. Never throws.
     /// </summary>
     internal static void Shutdown()
     {
@@ -97,10 +95,22 @@ internal static unsafe partial class TelemetryTransport
                 Monitor.Pulse(Gate);
             }
 
-            worker?.Join();
+            bool joined = worker is null ||
+                worker.Join(GDK.Net.RuntimeLifetime.TeardownTimeout);
+            if (!joined)
+            {
+                InitializationTelemetry.DebugOutput(
+                    "Telemetry worker did not stop before the teardown timeout; transport remains stopped.");
+                return;
+            }
 
             lock (Gate)
             {
+                if (_worker == worker)
+                {
+                    _worker = null;
+                }
+
                 _stopping = false;
             }
         }
@@ -249,12 +259,14 @@ internal static unsafe partial class TelemetryTransport
             payload = combase.CreateString(json);
 
             // Payloads carry no user, device or title identifiers; the eligibility gate already ran.
-            bool traced = eventNamespace != IntPtr.Zero && payload != IntPtr.Zero &&
+            bool configured = eventNamespace != IntPtr.Zero && payload != IntPtr.Zero &&
                 Slot<IntPtr>(client, ClientAllowEventNamespaceSlot)(client, eventNamespace) >= 0 &&
-                Slot<byte>(client, ClientSetCollectOptionalDataSlot)(client, 1) >= 0 &&
-                Slot<IntPtr>(client, ClientTraceEventSlot)(client, payload) >= 0;
+                Slot<byte>(client, ClientSetCollectOptionalDataSlot)(client, 1) >= 0;
+            bool completed = configured &&
+                (InitializationTelemetry.IsSuppressed() ||
+                    Slot<IntPtr>(client, ClientTraceEventSlot)(client, payload) >= 0);
             Slot(client, ClientShutdownSlot)(client);
-            return traced;
+            return completed;
         }
         finally
         {

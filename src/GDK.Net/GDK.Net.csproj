@@ -53,6 +53,10 @@
   <ItemGroup Condition="'$(TargetFramework)' != 'netstandard2.0'">
     <AssemblyMetadata Include="IsTrimmable" Value="True" />
   </ItemGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="GdkNetTelemetry" Value="$(GdkNetTelemetry)" />
+    <AssemblyMetadata Include="GdkNetTelemetryUpload" Value="$(GdkNetTelemetryUpload)" />
+  </ItemGroup>
 
   <!--
     A title that AOT-publishes passes -p:PublishAot=true on the command line, and command-line

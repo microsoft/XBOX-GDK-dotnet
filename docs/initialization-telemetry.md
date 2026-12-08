@@ -117,8 +117,8 @@ The client allows one live log manager in each process. The library uses the pro
 `Local\Microsoft.Gaming.GDKMiddleware.Telemetry.<pid>`, the same name as the Godot addons, so the
 two components do not use the client at the same time. If it cannot get the mutex in 5 seconds, it
 drops the event. `GameRuntime.Dispose` stops the upload thread last and waits until the thread
-ends, as the Godot addons do. The thread sends or drops each event that is in the queue before it
-ends.
+ends, up to the runtime teardown limit of 5 seconds. If the worker does not stop in time, the
+transport stays stopped and does not start another worker.
 
 ## Build contract
 
@@ -159,3 +159,6 @@ With `GdkNetTelemetry=true`, the NuGet package contains the 4 files under
 `runtimes/win-x64/native/`, so NuGet copies them next to the title. `pack.ps1` then runs
 `eng/verify-package.ps1 -TelemetryMode upload`, which requires all 4 files. Without the switch, the
 package contains none of them, and `-TelemetryMode off` (the default) fails if one is present.
+The package check also reads the compiled `GdkNetTelemetry` and `GdkNetTelemetryUpload` settings
+from each assembly. `pack.ps1 -NoBuild` fails before it publishes a package if these settings do
+not match the requested switches.

@@ -38,13 +38,15 @@ public sealed class NuGetPackageTests : IDisposable
         Assert.Equal("off", json.RootElement.GetProperty("telemetryMode").GetString());
     }
 
-    [Fact]
-    public async Task UploadModeAcceptsTelemetryClientFiles()
+    [Theory]
+    [InlineData("upload")]
+    [InlineData("Upload")]
+    public async Task UploadModeAcceptsTelemetryClientFiles(string telemetryMode)
     {
         string package = CreateFixture("telemetry");
         string report = Path.Combine(_directory, "upload.json");
         var result = await RunScript("verify-package.ps1", "-PackagePath", package,
-            "-ExpectedVersion", FixtureVersion, "-ReportPath", report, "-TelemetryMode", "upload");
+            "-ExpectedVersion", FixtureVersion, "-ReportPath", report, "-TelemetryMode", telemetryMode);
         Assert.True(result.ExitCode == 0, result.Output);
         using JsonDocument json = JsonDocument.Parse(File.ReadAllText(report));
         Assert.True(json.RootElement.GetProperty("success").GetBoolean());
@@ -128,7 +130,7 @@ public sealed class NuGetPackageTests : IDisposable
         var result = await RunScript("verify-package.ps1", "-PackagePath", package,
             "-ExpectedVersion", FixtureVersion, "-ReportPath", report);
         Assert.NotEqual(0, result.ExitCode);
-        Assert.Contains(expectedError, result.Output, StringComparison.OrdinalIgnoreCase);
+        Assert.True(result.Output.Contains(expectedError, StringComparison.OrdinalIgnoreCase), result.Output);
         using JsonDocument json = JsonDocument.Parse(File.ReadAllText(report));
         Assert.False(json.RootElement.GetProperty("success").GetBoolean());
         Assert.NotEmpty(json.RootElement.GetProperty("errors").EnumerateArray());
@@ -181,6 +183,21 @@ public sealed class NuGetPackageTests : IDisposable
             Assert.Equal(writeTimes[i], File.GetLastWriteTimeUtc(buildFiles[i]));
             Assert.Equal(contents[i], File.ReadAllBytes(buildFiles[i]));
         }
+
+        string telemetryRoot = Path.Combine(_directory, "telemetry-packages");
+        foreach (string file in TelemetryPackageFiles(telemetryRoot))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllBytes(file, [1]);
+        }
+        const string mismatchedVersion = "2604.4.0-no-build-mismatch";
+        var mismatchedPack = await RunScript("pack.ps1", "-Configuration", "Release",
+            "-Version", mismatchedVersion, "-OutputDirectory", output, "-NoBuild",
+            "-Telemetry", "-TelemetryUpload", "-XboxTelemetryDir", telemetryRoot);
+        Assert.NotEqual(0, mismatchedPack.ExitCode);
+        Assert.Contains("GdkNetTelemetry in 'lib/net8.0/GDK.Net.dll' is 'false'; expected 'true'",
+            mismatchedPack.Output, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(output, $"GDK.Net.{mismatchedVersion}.nupkg")));
     }
 
     [Fact]
