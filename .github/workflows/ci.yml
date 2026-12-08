@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, 'release/**' ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, 'release/**' ]
   workflow_dispatch:
 
 jobs:
@@ -73,3 +73,30 @@ jobs:
           if ($managed) { throw "The publish left managed assemblies ($($managed.Name -join ', ')), so it was not NativeAOT." }
 
           Write-Host "NativeAOT executable: $([math]::Round((Get-Item $exe).Length / 1MB, 2)) MB"
+
+      # Packs the Release build above (CI=true makes it a ContinuousIntegrationBuild) and checks
+      # the package contract. The version is the one MSBuild evaluates for this branch. Nothing is
+      # published.
+      - name: Pack and verify the NuGet package
+        shell: pwsh
+        run: |
+          $version = dotnet msbuild src/GDK.Net/GDK.Net.csproj -nologo -getProperty:PackageVersion -p:Configuration=Release
+          if ($LASTEXITCODE -ne 0) { throw "Cannot read PackageVersion (exit code $LASTEXITCODE)." }
+          $version = ($version -join "`n").Trim()
+          if (-not $version) { throw 'MSBuild evaluated an empty PackageVersion.' }
+
+          $out = "${{ runner.temp }}/nuget"
+          ./eng/pack.ps1 -Configuration Release -NoBuild -OutputDirectory $out
+          ./eng/verify-package.ps1 -PackagePath (Join-Path $out "GDK.Net.$version.nupkg") `
+            -ExpectedVersion $version -ReportPath (Join-Path $out 'verification.json')
+
+      - name: Upload the NuGet package
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: nuget-package
+          path: |
+            ${{ runner.temp }}/nuget/*.nupkg
+            ${{ runner.temp }}/nuget/*.snupkg
+            ${{ runner.temp }}/nuget/verification.json
+          if-no-files-found: warn

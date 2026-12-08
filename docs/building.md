@@ -80,6 +80,27 @@ dotnet build -c Release -p:GdkNetEnableAotAnalyzers=false
 This only disables the *analyzers*. The AOT contract is still enforced for real by
 `eng/package.ps1 -Aot`, which runs the actual ILC compilation.
 
+### Continuous integration
+
+`.github/workflows/ci.yml` runs on each push and pull request to `main` and to each
+`release/**` branch. You can also start it manually. The job name is `PR gates`. Do not change
+this name, because the branch rules require a check with this name.
+
+The job runs on `windows-latest`. It does not use a GDK or a signed-in account. It does these
+steps in this sequence:
+
+1. Restore, build and test the solution in Release. GitHub Actions sets `CI=true`, so the build
+   is a `ContinuousIntegrationBuild`.
+2. Publish the live harness with NativeAOT, and make sure that the output is a native executable.
+3. Read the package version that MSBuild calculates for the branch. Pack that build with
+   `eng/pack.ps1 -NoBuild`, then check it with `eng/verify-package.ps1 -ExpectedVersion`.
+   See [The NuGet package](#the-nuget-package).
+4. Upload the `.nupkg`, the `.snupkg`, and `verification.json` as the `nuget-package` workflow
+   artifact. The upload also runs when a step before it fails.
+
+CI does not publish the package. CI also does not run the packaged test tiers, because they need
+an installed GDK. See [Packaged test tiers](#packaged-test-tiers).
+
 ## Running against the Gaming Runtime
 
 A GDK title is normally packaged, registered and launched by AUMID. For day-to-day work that is
@@ -141,8 +162,8 @@ Other relative paths use the caller's current directory. The script sets
 `GDK.Net.<version>.nupkg` and `GDK.Net.<version>.snupkg`. A command error, a missing output, or
 a failed package check stops the script with a nonzero exit code.
 
-For CI, first build all three library targets in Release. Then pack the existing artifacts
-with a CI version:
+CI uses the version that MSBuild calculates. To pack a build with a different version, first build
+all three library targets in Release. Then pack the existing artifacts with `-Version`:
 
 ```powershell
 dotnet build src\GDK.Net\GDK.Net.csproj -c Release -p:ContinuousIntegrationBuild=true
@@ -193,7 +214,8 @@ The tiers are ordered by invasiveness. `Layout` and `Msixvc` only write to `arti
 launch the title and read back the JSON report the harness writes. Pass `-Restore` to undo this,
 and `-PriorPackage` to reinstall the title whose identity the harness borrows.
 
-These are manual, local-only tests. `.github/workflows/ci.yml` only restores, builds and unit-tests.
+These are manual, local-only tests. CI does not run them. See
+[Continuous integration](#continuous-integration).
 
 ## Generation and verification tooling
 

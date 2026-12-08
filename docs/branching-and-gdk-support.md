@@ -36,7 +36,10 @@ branch names. It is empty until the first release branch is cut.
 When a new GDK family is ready:
 
 1. Create `release/<old YYMM>` from the last `main` commit before the GDK family changes.
-2. On that branch, keep the old family's pinned edition, its tests, and the required CI check.
+2. On that branch, keep the old family's pinned edition and its tests. CI runs on each
+   `release/**` branch and reports the same `PR gates` check as on `main`. Make sure that the
+   repository rulesets apply the `main` branch rules, including the required `PR gates` check,
+   to `release/**` branches.
 3. Re-pin `main` to the new family. Use the procedure in [The pinned GDK edition](gdk-edition.md).
 4. On `main`, add the new branch to `.github/release-branches.json` and the table in
    [Live branches](#live-branches). Remove it from the JSON list when support ends.
