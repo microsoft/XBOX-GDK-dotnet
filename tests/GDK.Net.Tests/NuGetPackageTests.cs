@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -208,6 +209,7 @@ public sealed class NuGetPackageTests : IDisposable
     [Fact]
     public async Task PackAndVerifyRealPackageThenOverrideCiVersionWithoutBuild()
     {
+        string[] originalArtifacts = SnapshotLibraryArtifacts();
         string output = Path.Combine(_directory, "real packages");
         var pack = await RunScript("pack.ps1", "-OutputDirectory", output);
         Assert.True(pack.ExitCode == 0, pack.Output);
@@ -226,7 +228,7 @@ public sealed class NuGetPackageTests : IDisposable
         }
 
         string[] buildFiles = BuildFrameworks.SelectMany(tfm => new[] { "GDK.Net.dll", "GDK.Net.pdb" }
-            .Select(name => Path.Combine(RepositoryRoot(), "src", "GDK.Net", "bin", "Release", tfm, name))).ToArray();
+            .Select(name => Path.Combine(_directory, "artifacts", "bin", "GDK.Net", $"release_{tfm}", name))).ToArray();
         DateTime[] writeTimes = buildFiles.Select(File.GetLastWriteTimeUtc).ToArray();
         byte[][] contents = buildFiles.Select(File.ReadAllBytes).ToArray();
         var ciPack = await RunScript("pack.ps1", "-Configuration", "Release",
@@ -258,11 +260,13 @@ public sealed class NuGetPackageTests : IDisposable
         Assert.Contains($"GdkNetTelemetry in 'lib/{BuildFrameworks[0]}/GDK.Net.dll' is 'false'; expected 'true'",
             mismatchedPack.Output, StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(output, $"GDK.Net.{mismatchedVersion}.nupkg")));
+        Assert.Equal(originalArtifacts, SnapshotLibraryArtifacts());
     }
 
     [Fact]
     public async Task PackWithFrameworkOverrideShipsOnlyThoseFrameworks()
     {
+        string[] originalArtifacts = SnapshotLibraryArtifacts();
         string output = Path.Combine(_directory, "override packages");
         var pack = await RunScript("pack.ps1", "-OutputDirectory", output, "-TargetFrameworks", "net10.0,netstandard2.0");
         Assert.True(pack.ExitCode == 0, pack.Output);
@@ -270,9 +274,10 @@ public sealed class NuGetPackageTests : IDisposable
         Assert.Equal(OverrideFrameworks, LibFolders(package));
         Assert.Equal(OverrideFrameworks, LibFolders(Path.ChangeExtension(package, ".snupkg")));
         using JsonDocument assets = JsonDocument.Parse(File.ReadAllText(
-            Path.Combine(RepositoryRoot(), "src", "GDK.Net", "obj", "project.assets.json")));
+            Path.Combine(_directory, "artifacts", "obj", "GDK.Net", "project.assets.json")));
         Assert.Equal(OverrideFrameworks, assets.RootElement.GetProperty("targets").EnumerateObject()
             .Select(target => target.Name.Split('/')[0]).Order(StringComparer.Ordinal));
+        Assert.Equal(originalArtifacts, SnapshotLibraryArtifacts());
     }
 
     [Fact]
@@ -424,11 +429,20 @@ public sealed class NuGetPackageTests : IDisposable
             : throw new InvalidOperationException($"Assembly metadata '{name}' is not a Boolean value.");
     }
 
-    private static Task<(int ExitCode, string Output)> RunScript(string script, params string[] arguments) =>
+    private static string[] SnapshotLibraryArtifacts() =>
+        new[] { "bin", "obj" }
+            .Select(name => Path.Combine(RepositoryRoot(), "src", "GDK.Net", name))
+            .Where(Directory.Exists)
+            .SelectMany(directory => Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+            .Order(StringComparer.Ordinal)
+            .Select(path => $"{path}:{File.GetLastWriteTimeUtc(path).Ticks}:{Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)))}")
+            .ToArray();
+
+    private Task<(int ExitCode, string Output)> RunScript(string script, params string[] arguments) =>
         Run("pwsh", new[] { "-NoLogo", "-NoProfile", "-File", Path.Combine(RepositoryRoot(), "eng", script) }
             .Concat(arguments).ToArray());
 
-    private static async Task<(int ExitCode, string Output)> Run(string fileName, params string[] arguments)
+    private async Task<(int ExitCode, string Output)> Run(string fileName, params string[] arguments)
     {
         string command = fileName == "pwsh" ? Path.GetFileName(arguments[3]) : $"{fileName} {arguments[0]}";
         var start = new ProcessStartInfo(fileName)
@@ -445,6 +459,11 @@ public sealed class NuGetPackageTests : IDisposable
         start.Environment["MSBUILDDISABLENODEREUSE"] = "1";
         start.Environment["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0";
         start.Environment["UseSharedCompilation"] = "false";
+        if (command == "pack.ps1")
+        {
+            start.Environment["UseArtifactsOutput"] = "true";
+            start.Environment["ArtifactsPath"] = Path.Combine(_directory, "artifacts");
+        }
         using Process process = Process.Start(start)!;
         Task<string> stdout = process.StandardOutput.ReadToEndAsync();
         Task<string> stderr = process.StandardError.ReadToEndAsync();
