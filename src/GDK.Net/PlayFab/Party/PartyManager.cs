@@ -675,7 +675,7 @@ public readonly struct PartyStateChangeCollection : IEnumerable<PartyStateChange
         private readonly PartyManager _owner;
         private readonly PARTY_STATE_CHANGE** _changes;
         private readonly uint _count;
-        private readonly List<PartyObject> _retired;
+        private List<PartyObject>? _retired;
         private uint _index;
         private PartyStateChange? _current;
         private bool _finished;
@@ -683,7 +683,7 @@ public readonly struct PartyStateChangeCollection : IEnumerable<PartyStateChange
         internal Enumerator(PartyManager owner)
         {
             _owner = owner;
-            _retired = new List<PartyObject>();
+            _retired = null;
             _index = 0;
             _current = null;
             _finished = false;
@@ -711,7 +711,7 @@ public readonly struct PartyStateChangeCollection : IEnumerable<PartyStateChange
                 return false;
             }
 
-            _current = PartyStateChangeReader.Read(_owner, _changes[_index], _retired);
+            _current = PartyStateChangeReader.Read(_owner, _changes[_index], ref _retired);
             _index++;
             return true;
         }
@@ -728,9 +728,12 @@ public readonly struct PartyStateChangeCollection : IEnumerable<PartyStateChange
             PartyInterop.Check(NativePlayFab.PartyFinishProcessingStateChanges(
                 _owner.Handle, _count, _changes));
 
-            foreach (PartyObject value in _retired)
+            if (_retired is not null)
             {
-                _owner.Retire(value);
+                foreach (PartyObject value in _retired)
+                {
+                    _owner.Retire(value);
+                }
             }
         }
 

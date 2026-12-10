@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -22,16 +23,21 @@ internal delegate int AsyncCompleter(IntPtr asyncBlock);
 /// </summary>
 internal abstract unsafe class AsyncOperation
 {
-    private readonly object _gate = new();
+    private const int AsyncBlockPoolLimit = 32;
+    private static readonly ConcurrentBag<IntPtr> AsyncBlockPool = new();
+    private static int _asyncBlockPoolCount;
+
     private readonly CancellationToken _cancellationToken;
+    private readonly IDisposable? _lifetime;
     private CancellationTokenRegistration _registration;
     private GCHandle _self;
     private IntPtr _block;
     private bool _finished;
 
-    private protected AsyncOperation(CancellationToken cancellationToken)
+    private protected AsyncOperation(CancellationToken cancellationToken, IDisposable? lifetime)
     {
         _cancellationToken = cancellationToken;
+        _lifetime = lifetime;
     }
 
     private protected CancellationToken CancellationToken => _cancellationToken;
@@ -44,17 +50,14 @@ internal abstract unsafe class AsyncOperation
         IntPtr queueHandle,
         AsyncStarter starter,
         AsyncCompleter completer,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IDisposable? lifetime = null)
     {
-        return AsyncOperation<bool>.RunAsync(
-            queueHandle,
-            starter,
-            (IntPtr block, out bool value) =>
-            {
-                value = true;
-                return completer(block);
-            },
-            cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var operation = new AsyncOperationVoid(completer, cancellationToken, lifetime);
+        operation.Start(queueHandle, starter);
+        return operation._completion.Task;
     }
 
     /// <summary>Entry point used by <see cref="Trampolines"/> when the Gaming Runtime completes a call.</summary>
@@ -89,7 +92,7 @@ internal abstract unsafe class AsyncOperation
     {
         // The block is unmanaged memory rather than a pinned managed struct: the Gaming Runtime
         // holds the pointer until completion, and unmanaged memory cannot be moved or collected.
-        _block = Marshal.AllocHGlobal(sizeof(XAsyncBlock));
+        _block = RentAsyncBlock();
         var block = (XAsyncBlock*)_block;
         *block = default;
         block->Queue = queueHandle;
@@ -119,7 +122,25 @@ internal abstract unsafe class AsyncOperation
         {
             // Registered only after a successful start: XAsyncCancel is undefined on a block that
             // was never handed to the runtime.
-            _registration = _cancellationToken.Register(static state => ((AsyncOperation)state!).Cancel(), this);
+            CancellationTokenRegistration registration =
+                _cancellationToken.Register(static state => ((AsyncOperation)state!).Cancel(), this);
+
+            bool disposeRegistration;
+            lock (this)
+            {
+                disposeRegistration = _finished;
+                if (!disposeRegistration)
+                {
+                    _registration = registration;
+                }
+            }
+
+            // The native API may complete synchronously inside starter. In that case Cleanup ran
+            // before Register returned, so it could not dispose this registration.
+            if (disposeRegistration)
+            {
+                registration.Dispose();
+            }
         }
     }
 
@@ -129,7 +150,7 @@ internal abstract unsafe class AsyncOperation
 
     private void Cancel()
     {
-        lock (_gate)
+        lock (this)
         {
             if (_finished || _block == IntPtr.Zero)
             {
@@ -143,7 +164,7 @@ internal abstract unsafe class AsyncOperation
     private void Cleanup()
     {
         IntPtr block;
-        lock (_gate)
+        lock (this)
         {
             if (_finished)
             {
@@ -166,7 +187,39 @@ internal abstract unsafe class AsyncOperation
 
         if (block != IntPtr.Zero)
         {
-            Marshal.FreeHGlobal(block);
+            ReturnAsyncBlock(block);
+        }
+
+        _lifetime?.Dispose();
+    }
+
+    private static IntPtr RentAsyncBlock()
+    {
+        if (AsyncBlockPool.TryTake(out IntPtr block))
+        {
+            Interlocked.Decrement(ref _asyncBlockPoolCount);
+            return block;
+        }
+
+        return Marshal.AllocHGlobal(sizeof(XAsyncBlock));
+    }
+
+    private static void ReturnAsyncBlock(IntPtr block)
+    {
+        while (true)
+        {
+            int count = Volatile.Read(ref _asyncBlockPoolCount);
+            if (count >= AsyncBlockPoolLimit)
+            {
+                Marshal.FreeHGlobal(block);
+                return;
+            }
+
+            if (Interlocked.CompareExchange(ref _asyncBlockPoolCount, count + 1, count) == count)
+            {
+                AsyncBlockPool.Add(block);
+                return;
+            }
         }
     }
 }
@@ -183,8 +236,11 @@ internal sealed unsafe class AsyncOperation<TResult> : AsyncOperation
 
     private readonly AsyncResultReader<TResult> _reader;
 
-    private AsyncOperation(AsyncResultReader<TResult> reader, CancellationToken cancellationToken)
-        : base(cancellationToken)
+    private AsyncOperation(
+        AsyncResultReader<TResult> reader,
+        CancellationToken cancellationToken,
+        IDisposable? lifetime)
+        : base(cancellationToken, lifetime)
     {
         _reader = reader;
     }
@@ -193,11 +249,12 @@ internal sealed unsafe class AsyncOperation<TResult> : AsyncOperation
         IntPtr queueHandle,
         AsyncStarter starter,
         AsyncResultReader<TResult> reader,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IDisposable? lifetime = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var operation = new AsyncOperation<TResult>(reader, cancellationToken);
+        var operation = new AsyncOperation<TResult>(reader, cancellationToken, lifetime);
         operation.Start(queueHandle, starter);
         return operation._completion.Task;
     }
@@ -221,6 +278,46 @@ internal sealed unsafe class AsyncOperation<TResult> : AsyncOperation
         }
 
         _completion.TrySetResult(value);
+    }
+
+    private protected override void SetException(Exception exception) => _completion.TrySetException(exception);
+}
+
+internal sealed unsafe class AsyncOperationVoid : AsyncOperation
+{
+    internal readonly TaskCompletionSource<bool> _completion =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private readonly AsyncCompleter _completer;
+
+    internal AsyncOperationVoid(
+        AsyncCompleter completer,
+        CancellationToken cancellationToken,
+        IDisposable? lifetime)
+        : base(cancellationToken, lifetime)
+    {
+        _completer = completer;
+    }
+
+    private protected override void OnCompleted(IntPtr asyncBlock)
+    {
+        int hr = _completer(asyncBlock);
+        if (HResult.Failed(hr))
+        {
+            if (hr == HResult.EAbort)
+            {
+                _completion.TrySetCanceled(
+                    CancellationToken.IsCancellationRequested ? CancellationToken : default);
+            }
+            else
+            {
+                _completion.TrySetException(Hr.ToException(hr, CancellationToken));
+            }
+
+            return;
+        }
+
+        _completion.TrySetResult(true);
     }
 
     private protected override void SetException(Exception exception) => _completion.TrySetException(exception);

@@ -16,7 +16,7 @@ namespace GDK.Net.PlayFab;
 internal static class PlayFabCall
 {
     /// <summary>Runs a value-producing PlayFab call, releasing <paramref name="arena"/> afterwards.</summary>
-    internal static async Task<TResult> InvokeAsync<TResult>(
+    internal static Task<TResult> InvokeAsync<TResult>(
         PlayFabArena arena,
         AsyncStarter starter,
         AsyncResultReader<TResult> reader,
@@ -24,18 +24,23 @@ internal static class PlayFabCall
     {
         try
         {
-            return await AsyncOperation<TResult>
-                .RunAsync(IntPtr.Zero, starter, reader, cancellationToken)
-                .ConfigureAwait(false);
+            return AsyncOperation<TResult>.RunAsync(
+                IntPtr.Zero, starter, reader, cancellationToken, arena);
         }
-        finally
+        catch (OperationCanceledException exception)
         {
             arena.Dispose();
+            return Task.FromCanceled<TResult>(CanceledToken(exception, cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            arena.Dispose();
+            return Task.FromException<TResult>(exception);
         }
     }
 
     /// <summary>Runs a PlayFab call with no result, releasing <paramref name="arena"/> afterwards.</summary>
-    internal static async Task InvokeAsync(
+    internal static Task InvokeAsync(
         PlayFabArena arena,
         AsyncStarter starter,
         AsyncCompleter completer,
@@ -43,13 +48,32 @@ internal static class PlayFabCall
     {
         try
         {
-            await AsyncOperation
-                .RunAsync(IntPtr.Zero, starter, completer, cancellationToken)
-                .ConfigureAwait(false);
+            return AsyncOperation.RunAsync(
+                IntPtr.Zero, starter, completer, cancellationToken, arena);
         }
-        finally
+        catch (OperationCanceledException exception)
         {
             arena.Dispose();
+            return Task.FromCanceled(CanceledToken(exception, cancellationToken));
         }
+        catch (Exception exception)
+        {
+            arena.Dispose();
+            return Task.FromException(exception);
+        }
+    }
+
+    private static CancellationToken CanceledToken(
+        OperationCanceledException exception,
+        CancellationToken cancellationToken)
+    {
+        if (exception.CancellationToken.IsCancellationRequested)
+        {
+            return exception.CancellationToken;
+        }
+
+        return cancellationToken.IsCancellationRequested
+            ? cancellationToken
+            : new CancellationToken(canceled: true);
     }
 }
