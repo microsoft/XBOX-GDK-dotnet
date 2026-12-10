@@ -11,7 +11,7 @@ namespace GDK.Net.PlayFab.Multiplayer;
 internal static unsafe class LobbyStateChangeReader
 {
     internal static LobbyStateChange Read(
-        PlayFabMultiplayer owner, PFLobbyStateChange* change, List<Lobby> retired)
+        PlayFabMultiplayer owner, PFLobbyStateChange* change, ref List<Lobby>? retired)
     {
         switch (change->StateChangeType)
         {
@@ -19,7 +19,7 @@ internal static unsafe class LobbyStateChangeReader
             {
                 var typed = (PFLobbyCreateAndJoinLobbyCompletedStateChange*)change;
                 Lobby? lobby = owner.Find(typed->Lobby);
-                RetireOnFailure(retired, lobby, typed->Result);
+                RetireOnFailure(ref retired, lobby, typed->Result);
                 return new CreateAndJoinLobbyCompleted(
                     lobby, PlayFabMultiplayer.FromContext(typed->AsyncContext), typed->Result);
             }
@@ -28,7 +28,7 @@ internal static unsafe class LobbyStateChangeReader
             {
                 var typed = (PFLobbyJoinLobbyCompletedStateChange*)change;
                 Lobby? lobby = owner.Find(typed->Lobby);
-                RetireOnFailure(retired, lobby, typed->Result);
+                RetireOnFailure(ref retired, lobby, typed->Result);
                 return new JoinLobbyCompleted(
                     lobby,
                     PlayFabMultiplayer.FromContext(typed->AsyncContext),
@@ -40,7 +40,7 @@ internal static unsafe class LobbyStateChangeReader
             {
                 var typed = (PFLobbyConnectToLobbyCompletedStateChange*)change;
                 Lobby? lobby = owner.Find(typed->Lobby);
-                RetireOnFailure(retired, lobby, typed->Result);
+                RetireOnFailure(ref retired, lobby, typed->Result);
                 return new ConnectToLobbyCompleted(
                     lobby,
                     PlayFabMultiplayer.FromContext(typed->AsyncContext),
@@ -89,7 +89,7 @@ internal static unsafe class LobbyStateChangeReader
             {
                 var typed = (PFLobbyLeaveLobbyCompletedStateChange*)change;
                 Lobby? lobby = owner.Find(typed->Lobby);
-                Retire(retired, lobby);
+                Retire(ref retired, lobby);
                 return new LeaveLobbyCompleted(
                     lobby,
                     PlayFabMultiplayer.FromContext(typed->AsyncContext),
@@ -144,7 +144,7 @@ internal static unsafe class LobbyStateChangeReader
             {
                 var typed = (PFLobbyDisconnectedStateChange*)change;
                 Lobby? lobby = owner.Find(typed->Lobby);
-                Retire(retired, lobby);
+                Retire(ref retired, lobby);
                 return new LobbyDisconnected(lobby);
             }
 
@@ -152,7 +152,7 @@ internal static unsafe class LobbyStateChangeReader
             {
                 var typed = (PFLobbyJoinArrangedLobbyCompletedStateChange*)change;
                 Lobby? lobby = owner.Find(typed->Lobby);
-                RetireOnFailure(retired, lobby, typed->Result);
+                RetireOnFailure(ref retired, lobby, typed->Result);
                 return new JoinArrangedLobbyCompleted(
                     lobby,
                     PlayFabMultiplayer.FromContext(typed->AsyncContext),
@@ -209,7 +209,7 @@ internal static unsafe class LobbyStateChangeReader
             {
                 var typed = (PFLobbyCreateAndClaimServerLobbyCompletedStateChange*)change;
                 Lobby? lobby = owner.Find(typed->Lobby);
-                RetireOnFailure(retired, lobby, typed->Result);
+                RetireOnFailure(ref retired, lobby, typed->Result);
                 return new CreateAndClaimServerLobbyCompleted(
                     lobby, PlayFabMultiplayer.FromContext(typed->AsyncContext), typed->Result);
             }
@@ -218,7 +218,7 @@ internal static unsafe class LobbyStateChangeReader
             {
                 var typed = (PFLobbyClaimServerLobbyCompletedStateChange*)change;
                 Lobby? lobby = owner.Find(typed->Lobby);
-                RetireOnFailure(retired, lobby, typed->Result);
+                RetireOnFailure(ref retired, lobby, typed->Result);
                 return new ClaimServerLobbyCompleted(
                     lobby,
                     PlayFabMultiplayer.FromContext(typed->AsyncContext),
@@ -230,7 +230,7 @@ internal static unsafe class LobbyStateChangeReader
             {
                 var typed = (PFLobbyJoinLobbyAsServerCompletedStateChange*)change;
                 Lobby? lobby = owner.Find(typed->Lobby);
-                RetireOnFailure(retired, lobby, typed->Result);
+                RetireOnFailure(ref retired, lobby, typed->Result);
                 return new JoinLobbyAsServerCompleted(
                     lobby,
                     PlayFabMultiplayer.FromContext(typed->AsyncContext),
@@ -260,7 +260,7 @@ internal static unsafe class LobbyStateChangeReader
             {
                 var typed = (PFLobbyServerLeaveLobbyAsServerCompletedStateChange*)change;
                 Lobby? lobby = owner.Find(typed->Lobby);
-                Retire(retired, lobby);
+                Retire(ref retired, lobby);
                 return new ServerLeaveLobbyAsServerCompleted(
                     lobby, PlayFabMultiplayer.FromContext(typed->AsyncContext));
             }
@@ -269,7 +269,7 @@ internal static unsafe class LobbyStateChangeReader
             {
                 var typed = (PFLobbyServerDeleteLobbyCompletedStateChange*)change;
                 Lobby? lobby = owner.Find(typed->Lobby);
-                Retire(retired, lobby);
+                Retire(ref retired, lobby);
                 return new ServerDeleteLobbyCompleted(
                     lobby, PlayFabMultiplayer.FromContext(typed->AsyncContext));
             }
@@ -306,19 +306,20 @@ internal static unsafe class LobbyStateChangeReader
         }
     }
 
-    private static void Retire(List<Lobby> retired, Lobby? lobby)
+    private static void Retire(ref List<Lobby>? retired, Lobby? lobby)
     {
         if (lobby is not null)
         {
-            retired.Add(lobby);
+            (retired ??= new List<Lobby>()).Add(lobby);
         }
     }
 
-    private static void RetireOnFailure(List<Lobby> retired, Lobby? lobby, int resultCode)
+    private static void RetireOnFailure(
+        ref List<Lobby>? retired, Lobby? lobby, int resultCode)
     {
         if (HResult.Failed(resultCode))
         {
-            Retire(retired, lobby);
+            Retire(ref retired, lobby);
         }
     }
 }

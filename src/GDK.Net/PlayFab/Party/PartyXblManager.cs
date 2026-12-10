@@ -492,7 +492,7 @@ public readonly struct PartyXblStateChangeCollection : IEnumerable<PartyXblState
         private readonly PartyXblManager _owner;
         private readonly PARTY_XBL_STATE_CHANGE** _changes;
         private readonly uint _count;
-        private readonly List<PartyXblChatUser> _retired;
+        private List<PartyXblChatUser>? _retired;
         private uint _index;
         private PartyXblStateChange? _current;
         private bool _finished;
@@ -500,7 +500,7 @@ public readonly struct PartyXblStateChangeCollection : IEnumerable<PartyXblState
         internal Enumerator(PartyXblManager owner)
         {
             _owner = owner;
-            _retired = new List<PartyXblChatUser>();
+            _retired = null;
             _index = 0;
             _current = null;
             _finished = false;
@@ -528,7 +528,7 @@ public readonly struct PartyXblStateChangeCollection : IEnumerable<PartyXblState
                 return false;
             }
 
-            _current = PartyXblStateChangeReader.Read(_owner, _changes[_index], _retired);
+            _current = PartyXblStateChangeReader.Read(_owner, _changes[_index], ref _retired);
             _index++;
             return true;
         }
@@ -545,9 +545,12 @@ public readonly struct PartyXblStateChangeCollection : IEnumerable<PartyXblState
             PartyInterop.CheckXbl(NativePlayFab.PartyXblFinishProcessingStateChanges(
                 _owner.Handle, _count, _changes));
 
-            foreach (PartyXblChatUser chatUser in _retired)
+            if (_retired is not null)
             {
-                _owner.Retire(chatUser);
+                foreach (PartyXblChatUser chatUser in _retired)
+                {
+                    _owner.Retire(chatUser);
+                }
             }
         }
 

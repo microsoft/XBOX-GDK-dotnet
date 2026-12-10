@@ -138,6 +138,14 @@ queues internal and surfaces `Task`. Nothing needs pumping.
 PlayFab Party is the exception: it is an object model that must be pumped from the title's frame
 loop, which is why `src/GDK.Net/PlayFab/Party` is hand-written rather than generated.
 
+The shared async bridge owns native request memory until completion and reuses a bounded pool of
+`XAsyncBlock` buffers. PlayFab request graphs use aligned unmanaged slabs, also from a bounded pool,
+so one request does not need a separate native allocation for each string, scalar or array.
+Completion and cancellation still use one operation and one `Task` per call; callers keep the same
+`Task` API.
+Party, Party Xbox Live and Lobby state-change pumps create retirement lists only when they retire an
+object. Social Manager events that do not expose affected users skip the user snapshot.
+
 ## Related guides
 
 - [Getting started](getting-started.md): the idioms in practice.

@@ -73,6 +73,25 @@ public sealed unsafe class XblSocialManagerTests
         Assert.Equal(expected, (uint)native);
     }
 
+    [Theory]
+    [InlineData(SocialManagerEventType.UsersAddedToSocialGraph, true)]
+    [InlineData(SocialManagerEventType.UsersRemovedFromSocialGraph, true)]
+    [InlineData(SocialManagerEventType.PresenceChanged, true)]
+    [InlineData(SocialManagerEventType.ProfilesChanged, true)]
+    [InlineData(SocialManagerEventType.SocialRelationshipsChanged, true)]
+    [InlineData(SocialManagerEventType.LocalUserAdded, false)]
+    [InlineData(SocialManagerEventType.SocialUserGroupLoaded, false)]
+    [InlineData(SocialManagerEventType.SocialUserGroupUpdated, false)]
+    [InlineData(SocialManagerEventType.Unknown, false)]
+    public void OnlyUserEventsSnapshotAffectedUsers(
+        SocialManagerEventType eventType, bool hasAffectedUsers)
+    {
+        XblSocialManagerEventType nativeEventType = eventType == SocialManagerEventType.Unknown
+            ? XblSocialManagerEventType.UnknownEvent
+            : (XblSocialManagerEventType)eventType;
+        Assert.Equal(hasAffectedUsers, SocialManager.HasAffectedUsers(nativeEventType));
+    }
+
     [Fact]
     public void SocialManagerConstantsMatchHeader()
     {

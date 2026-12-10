@@ -11,7 +11,7 @@ namespace GDK.Net.PlayFab.Party;
 internal static unsafe class PartyStateChangeReader
 {
     internal static PartyStateChange Read(
-        PartyManager owner, PARTY_STATE_CHANGE* change, List<PartyObject> retired)
+        PartyManager owner, PARTY_STATE_CHANGE* change, ref List<PartyObject>? retired)
     {
         switch ((PARTY_STATE_CHANGE_TYPE)change->StateChangeType)
         {
@@ -40,7 +40,7 @@ internal static unsafe class PartyStateChangeReader
             {
                 var typed = (PARTY_CONNECT_TO_NETWORK_COMPLETED_STATE_CHANGE*)change;
                 PartyNetwork? network = owner.WrapOrNull<PartyNetwork>(typed->Network);
-                RetireOnFailure(retired, network, typed->Result);
+                RetireOnFailure(ref retired, network, typed->Result);
                 return new PartyConnectToNetworkCompleted(
                     PartyManager.FromContext(typed->AsyncIdentifier),
                     (PartyStateChangeResult)typed->Result,
@@ -100,7 +100,7 @@ internal static unsafe class PartyStateChangeReader
             {
                 var typed = (PARTY_DESTROY_LOCAL_USER_COMPLETED_STATE_CHANGE*)change;
                 PartyLocalUser? localUser = owner.Find<PartyLocalUser>(typed->LocalUser);
-                Retire(retired, localUser);
+                Retire(ref retired, localUser);
                 return new PartyDestroyLocalUserCompleted(
                     PartyManager.FromContext(typed->AsyncIdentifier),
                     (PartyStateChangeResult)typed->Result,
@@ -120,7 +120,7 @@ internal static unsafe class PartyStateChangeReader
             {
                 var typed = (PARTY_CREATE_ENDPOINT_COMPLETED_STATE_CHANGE*)change;
                 PartyEndpoint? endpoint = owner.WrapOrNull<PartyEndpoint>(typed->LocalEndpoint);
-                RetireOnFailure(retired, endpoint, typed->Result);
+                RetireOnFailure(ref retired, endpoint, typed->Result);
                 return new PartyCreateEndpointCompleted(
                     PartyManager.FromContext(typed->AsyncIdentifier),
                     (PartyStateChangeResult)typed->Result,
@@ -153,7 +153,7 @@ internal static unsafe class PartyStateChangeReader
             {
                 var typed = (PARTY_ENDPOINT_DESTROYED_STATE_CHANGE*)change;
                 PartyEndpoint? endpoint = owner.WrapOrNull<PartyEndpoint>(typed->Endpoint);
-                Retire(retired, endpoint);
+                Retire(ref retired, endpoint);
                 return new PartyEndpointDestroyed(
                     owner.WrapOrNull<PartyNetwork>(typed->Network),
                     endpoint,
@@ -171,7 +171,7 @@ internal static unsafe class PartyStateChangeReader
             {
                 var typed = (PARTY_REMOTE_DEVICE_DESTROYED_STATE_CHANGE*)change;
                 PartyDevice? device = owner.WrapOrNull<PartyDevice>(typed->Device);
-                Retire(retired, device);
+                Retire(ref retired, device);
                 return new PartyRemoteDeviceDestroyed(device);
             }
 
@@ -215,7 +215,7 @@ internal static unsafe class PartyStateChangeReader
             {
                 var typed = (PARTY_NETWORK_DESTROYED_STATE_CHANGE*)change;
                 PartyNetwork? network = owner.WrapOrNull<PartyNetwork>(typed->Network);
-                Retire(retired, network);
+                Retire(ref retired, network);
                 return new PartyNetworkDestroyed(
                     network, (PartyDestroyedReason)typed->Reason, typed->ErrorDetail);
             }
@@ -263,7 +263,7 @@ internal static unsafe class PartyStateChangeReader
                 var typed = (PARTY_CREATE_INVITATION_COMPLETED_STATE_CHANGE*)change;
                 PartyInvitation? invitation =
                     owner.WrapOrNull<PartyInvitation>(typed->Invitation);
-                RetireOnFailure(retired, invitation, typed->Result);
+                RetireOnFailure(ref retired, invitation, typed->Result);
                 return new PartyCreateInvitationCompleted(
                     PartyManager.FromContext(typed->AsyncIdentifier),
                     (PartyStateChangeResult)typed->Result,
@@ -298,7 +298,7 @@ internal static unsafe class PartyStateChangeReader
                 var typed = (PARTY_INVITATION_DESTROYED_STATE_CHANGE*)change;
                 PartyInvitation? invitation =
                     owner.WrapOrNull<PartyInvitation>(typed->Invitation);
-                Retire(retired, invitation);
+                Retire(ref retired, invitation);
                 return new PartyInvitationDestroyed(
                     owner.WrapOrNull<PartyNetwork>(typed->Network),
                     invitation,
@@ -341,7 +341,7 @@ internal static unsafe class PartyStateChangeReader
                 var typed = (PARTY_CREATE_CHAT_CONTROL_COMPLETED_STATE_CHANGE*)change;
                 PartyChatControl? chatControl =
                     owner.WrapOrNull<PartyChatControl>(typed->LocalChatControl);
-                RetireOnFailure(retired, chatControl, typed->Result);
+                RetireOnFailure(ref retired, chatControl, typed->Result);
                 return new PartyCreateChatControlCompleted(
                     PartyManager.FromContext(typed->AsyncIdentifier),
                     (PartyStateChangeResult)typed->Result,
@@ -375,7 +375,7 @@ internal static unsafe class PartyStateChangeReader
                 var typed = (PARTY_CHAT_CONTROL_DESTROYED_STATE_CHANGE*)change;
                 PartyChatControl? chatControl =
                     owner.WrapOrNull<PartyChatControl>(typed->ChatControl);
-                Retire(retired, chatControl);
+                Retire(ref retired, chatControl);
                 return new PartyChatControlDestroyed(
                     chatControl, (PartyDestroyedReason)typed->Reason, typed->ErrorDetail);
             }
@@ -656,20 +656,20 @@ internal static unsafe class PartyStateChangeReader
         return result;
     }
 
-    private static void Retire(List<PartyObject> retired, PartyObject? value)
+    private static void Retire(ref List<PartyObject>? retired, PartyObject? value)
     {
         if (value is not null)
         {
-            retired.Add(value);
+            (retired ??= new List<PartyObject>()).Add(value);
         }
     }
 
     private static void RetireOnFailure(
-        List<PartyObject> retired, PartyObject? value, PARTY_STATE_CHANGE_RESULT result)
+        ref List<PartyObject>? retired, PartyObject? value, PARTY_STATE_CHANGE_RESULT result)
     {
         if (result != PARTY_STATE_CHANGE_RESULT.Succeeded)
         {
-            Retire(retired, value);
+            Retire(ref retired, value);
         }
     }
 }

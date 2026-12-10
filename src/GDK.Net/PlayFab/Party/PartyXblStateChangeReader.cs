@@ -11,7 +11,9 @@ namespace GDK.Net.PlayFab.Party;
 internal static unsafe class PartyXblStateChangeReader
 {
     internal static PartyXblStateChange Read(
-        PartyXblManager owner, PARTY_XBL_STATE_CHANGE* change, List<PartyXblChatUser> retired)
+        PartyXblManager owner,
+        PARTY_XBL_STATE_CHANGE* change,
+        ref List<PartyXblChatUser>? retired)
     {
         switch ((PARTY_XBL_STATE_CHANGE_TYPE)change->StateChangeType)
         {
@@ -21,7 +23,7 @@ internal static unsafe class PartyXblStateChangeReader
                 PartyXblChatUser? chatUser = owner.Find(typed->LocalChatUser);
                 if (typed->Result != PARTY_XBL_STATE_CHANGE_RESULT.Succeeded && chatUser is not null)
                 {
-                    retired.Add(chatUser);
+                    (retired ??= new List<PartyXblChatUser>()).Add(chatUser);
                 }
 
                 return new PartyXblCreateLocalChatUserCompleted(
@@ -64,7 +66,7 @@ internal static unsafe class PartyXblStateChangeReader
                 PartyXblChatUser? chatUser = owner.Find(typed->LocalChatUser);
                 if (chatUser is not null)
                 {
-                    retired.Add(chatUser);
+                    (retired ??= new List<PartyXblChatUser>()).Add(chatUser);
                 }
 
                 return new PartyXblLocalChatUserDestroyed(

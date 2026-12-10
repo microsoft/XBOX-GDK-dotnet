@@ -373,7 +373,9 @@ public sealed unsafe class SocialManager
     {
         User? localUser = native->User == IntPtr.Zero ? null : ResolveLocalUser(native->User);
         GameRuntimeException? error = HResult.Failed(native->Hr) ? new GameRuntimeException(native->Hr) : null;
-        IReadOnlyList<SocialManagerUser> users = SnapshotAffectedUsers(native);
+        IReadOnlyList<SocialManagerUser> users = HasAffectedUsers(native->EventType)
+            ? SnapshotAffectedUsers(native)
+            : Array.Empty<SocialManagerUser>();
 
         switch (native->EventType)
         {
@@ -401,6 +403,14 @@ public sealed unsafe class SocialManager
                 return new UnknownSocialManagerEvent(localUser, error);
         }
     }
+
+    internal static bool HasAffectedUsers(XblSocialManagerEventType eventType) =>
+        eventType is
+            XblSocialManagerEventType.UsersAddedToSocialGraph or
+            XblSocialManagerEventType.UsersRemovedFromSocialGraph or
+            XblSocialManagerEventType.PresenceChanged or
+            XblSocialManagerEventType.ProfilesChanged or
+            XblSocialManagerEventType.SocialRelationshipsChanged;
 
     private IReadOnlyList<SocialManagerUser> SnapshotAffectedUsers(XblSocialManagerEvent* native)
     {

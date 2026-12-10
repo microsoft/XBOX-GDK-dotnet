@@ -1441,7 +1441,7 @@ public readonly struct LobbyStateChangeCollection : IEnumerable<LobbyStateChange
         private readonly PlayFabMultiplayer _owner;
         private readonly PFLobbyStateChange** _changes;
         private readonly uint _count;
-        private readonly List<Lobby> _retired;
+        private List<Lobby>? _retired;
         private uint _index;
         private LobbyStateChange? _current;
         private bool _finished;
@@ -1449,7 +1449,7 @@ public readonly struct LobbyStateChangeCollection : IEnumerable<LobbyStateChange
         internal Enumerator(PlayFabMultiplayer owner)
         {
             _owner = owner;
-            _retired = new List<Lobby>();
+            _retired = null;
             _index = 0;
             _current = null;
             _finished = false;
@@ -1477,7 +1477,7 @@ public readonly struct LobbyStateChangeCollection : IEnumerable<LobbyStateChange
                 return false;
             }
 
-            _current = LobbyStateChangeReader.Read(_owner, _changes[_index], _retired);
+            _current = LobbyStateChangeReader.Read(_owner, _changes[_index], ref _retired);
             _index++;
             return true;
         }
@@ -1494,9 +1494,12 @@ public readonly struct LobbyStateChangeCollection : IEnumerable<LobbyStateChange
             Hr.ThrowIfFailed(NativePlayFab.PFMultiplayerFinishProcessingLobbyStateChanges(
                 _owner.Handle, _count, _changes));
 
-            foreach (Lobby lobby in _retired)
+            if (_retired is not null)
             {
-                _owner.Retire(lobby);
+                foreach (Lobby lobby in _retired)
+                {
+                    _owner.Retire(lobby);
+                }
             }
         }
 

@@ -1,21 +1,22 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using GDK.Net.Interop;
 
 namespace GDK.Net.PlayFab;
 
 /// <summary>
-/// A bump allocator for the unmanaged memory a PlayFab request graph needs.
+/// A bounded slab allocator for the unmanaged memory a PlayFab request graph needs.
 /// </summary>
 /// <remarks>
 /// <para>
 /// PlayFab request structs are deep trees of <c>const char*</c>, optional scalars and arrays that
-/// the native library reads while the call is in flight. Marshalling each node with its own
-/// <c>AllocHGlobal</c>/<c>FreeHGlobal</c> pair would need a bookkeeping graph to unwind; instead
-/// every allocation for one call is recorded here and the whole arena is released once, after the
-/// call completes.
+/// the native library reads while the call is in flight. Small allocations share one unmanaged
+/// slab. Larger graphs add slabs, and unusually large single allocations use dedicated blocks.
+/// A small, bounded pool reuses standard slabs.
 /// </para>
 /// <para>
 /// Unmanaged memory rather than pinned managed arrays: the native library holds the pointers for
@@ -25,7 +26,14 @@ namespace GDK.Net.PlayFab;
 /// </remarks>
 internal sealed unsafe class PlayFabArena : IDisposable
 {
-    private readonly List<IntPtr> _blocks = new();
+    private const int SlabSize = 4096;
+    private const int SlabPoolLimit = 16;
+    private static readonly ConcurrentBag<IntPtr> SlabPool = new();
+    private static int _slabPoolCount;
+
+    private IntPtr _currentSlab;
+    private int _currentOffset;
+    private List<Slab>? _additionalSlabs;
     private bool _disposed;
 
     /// <summary>
@@ -41,7 +49,7 @@ internal sealed unsafe class PlayFabArena : IDisposable
         }
 
         int byteCount = Encoding.UTF8.GetByteCount(value);
-        var buffer = (byte*)Rent(byteCount + 1);
+        var buffer = (byte*)Rent(checked(byteCount + 1));
 
         if (value.Length != 0)
         {
@@ -64,7 +72,7 @@ internal sealed unsafe class PlayFabArena : IDisposable
             return null;
         }
 
-        var block = (T*)Rent(sizeof(T) * count);
+        var block = (T*)Rent(checked(sizeof(T) * count));
         for (int i = 0; i < count; i++)
         {
             block[i] = default;
@@ -149,12 +157,20 @@ internal sealed unsafe class PlayFabArena : IDisposable
         }
 
         _disposed = true;
-        for (int i = 0; i < _blocks.Count; i++)
+        ReturnSlab(_currentSlab, SlabSize);
+        _currentSlab = IntPtr.Zero;
+
+        if (_additionalSlabs is null)
         {
-            Marshal.FreeHGlobal(_blocks[i]);
+            return;
         }
 
-        _blocks.Clear();
+        foreach (Slab slab in _additionalSlabs)
+        {
+            ReturnSlab(slab.Pointer, slab.Size);
+        }
+
+        _additionalSlabs.Clear();
     }
 
     private IntPtr Rent(int byteCount)
@@ -164,8 +180,123 @@ internal sealed unsafe class PlayFabArena : IDisposable
             throw new ObjectDisposedException(nameof(PlayFabArena));
         }
 
-        IntPtr block = Marshal.AllocHGlobal(byteCount);
-        _blocks.Add(block);
-        return block;
+        int alignedSize = Align(byteCount);
+        if (alignedSize > SlabSize)
+        {
+            return RentDedicated(alignedSize);
+        }
+
+        if (_currentSlab == IntPtr.Zero)
+        {
+            _currentSlab = RentSlab();
+            _currentOffset = 0;
+        }
+
+        int alignedOffset = Align(_currentOffset);
+        if (alignedOffset > SlabSize - alignedSize)
+        {
+            _currentSlab = RentAdditionalSlab();
+            _currentOffset = 0;
+            alignedOffset = 0;
+        }
+
+        IntPtr result = IntPtr.Add(_currentSlab, alignedOffset);
+        _currentOffset = alignedOffset + alignedSize;
+        return result;
+    }
+
+    private IntPtr RentDedicated(int size)
+    {
+        IntPtr block = Marshal.AllocHGlobal(size);
+        try
+        {
+            (_additionalSlabs ??= new List<Slab>()).Add(new Slab(block, size));
+            return block;
+        }
+        catch
+        {
+            Marshal.FreeHGlobal(block);
+            throw;
+        }
+    }
+
+    private IntPtr RentAdditionalSlab()
+    {
+        IntPtr block = RentSlab();
+        List<Slab> slabs = _additionalSlabs ?? new List<Slab>();
+        try
+        {
+            if (_currentSlab != IntPtr.Zero)
+            {
+                slabs.Add(new Slab(_currentSlab, SlabSize));
+            }
+
+            _additionalSlabs = slabs;
+            return block;
+        }
+        catch
+        {
+            ReturnSlab(block, SlabSize);
+            throw;
+        }
+    }
+
+    private static IntPtr RentSlab()
+    {
+        if (SlabPool.TryTake(out IntPtr block))
+        {
+            Interlocked.Decrement(ref _slabPoolCount);
+            return block;
+        }
+
+        return Marshal.AllocHGlobal(SlabSize);
+    }
+
+    private static void ReturnSlab(IntPtr block, int size)
+    {
+        if (block == IntPtr.Zero)
+        {
+            return;
+        }
+
+        if (size != SlabSize)
+        {
+            Marshal.FreeHGlobal(block);
+            return;
+        }
+
+        while (true)
+        {
+            int count = Volatile.Read(ref _slabPoolCount);
+            if (count >= SlabPoolLimit)
+            {
+                Marshal.FreeHGlobal(block);
+                return;
+            }
+
+            if (Interlocked.CompareExchange(ref _slabPoolCount, count + 1, count) == count)
+            {
+                SlabPool.Add(block);
+                return;
+            }
+        }
+    }
+
+    private static int Align(int value)
+    {
+        const int alignment = 8;
+        return checked((value + alignment - 1) & ~(alignment - 1));
+    }
+
+    private readonly struct Slab
+    {
+        internal Slab(IntPtr pointer, int size)
+        {
+            Pointer = pointer;
+            Size = size;
+        }
+
+        internal IntPtr Pointer { get; }
+        internal int Size { get; }
     }
 }
